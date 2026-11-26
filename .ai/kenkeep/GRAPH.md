@@ -1,6 +1,6 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:81115c7a1ca1865e8a2c022629bda5c8779b97a78afd9ee4265d0a2cc3bd6ec3'
+nodes_hash: 'sha256:34157ba81bb3bbebbdf3a5d29424f7456c1280f43fbdc48c8146976955b5fd68'
 node_count: 105
 ---
 # kenkeep Graph
@@ -34,7 +34,7 @@ Total nodes: 105
 ## map-cross-harness-code-abstraction-centralized-in-54-lines-across-3-locations
 
 - **kind:** map
-- **title:** Cross-harness code abstraction centralized in ~54 lines across 3 locations
+- **title:** Harness selection in the CLI versus harness logic in the skill runtime
 - **path:** skills/map-cross-harness-code-abstraction-centralized-in-54-lines-across-3-locations.md
 - **tags:** architecture, harness, skills
 - **relates_to:** map-skills-are-auto-loaded-by-intent-matching-not-slash-command-prefix

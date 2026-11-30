@@ -20,6 +20,6 @@ kk_confidence: high
 
 `config/config.yaml` follows the same rules as every other `config/` file: an edited copy goes to the conflict prompt with its diff, and `--force` replaces it. Do not give it a separate code path; a print-only path for it once removed the keep-or-overwrite prompt.
 
-Agent files use the same rules through `src/managed-files.ts`, with hashes in `managedFiles` (project-relative keys); all conflicts go to one prompt before any write. The workspace `.gitignore` is always replaced, with a diff when it had local changes. `profile.files` lists profile-supplied paths; a refresh without `--profile` treats a baseline match on them as a conflict (`protectedBaseline` in `classifyRefresh`).
+All conflicts go to one prompt before any write. The workspace `.gitignore` is always replaced through `src/managed-files.ts`, with a diff when it had local changes; its hash lives in `managedFiles` (project-relative key). `profile.files` lists profile-supplied paths; a refresh without `--profile` treats a baseline match on them as a conflict (`protectedBaseline` in `classifyRefresh`).
 
 Missing or unparsable metadata means no baseline, so every differing file conflicts. Without a TTY the prompt throws, which leaves `--force` (overwrite all) and `--ignore` (keep all) as the non-interactive routes. `--ignore` produces `kept` outcomes, so it records the old baseline like a keep answer. Metadata is written last.

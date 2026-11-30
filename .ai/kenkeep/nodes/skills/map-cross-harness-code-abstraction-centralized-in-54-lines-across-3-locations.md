@@ -1,10 +1,9 @@
 ---
 type: map
-title: Cross-harness code abstraction centralized in ~54 lines across 3 locations
+title: Harness selection in the CLI versus harness logic in the skill runtime
 description: >-
-  All harness-specific logic lives in src/types.ts (union type), src/utils.ts
-  (VALID_HARNESSES + getAgentFormat), and src/index.ts (createHarnessStructure).
-  Skills are harness-agnostic.
+  init/update only validate and record --harnesses; harness-specific behavior
+  lives in the skill runtime under src/skill-scripts/.
 tags:
   - architecture
   - harness
@@ -17,9 +16,9 @@ kk_relates_to:
 kk_depends_on: []
 kk_confidence: high
 ---
-The entire harness abstraction surface is: the `Harness` union type in `src/types.ts:11`, the `VALID_HARNESSES` array and `getAgentFormat()` switch in `src/utils.ts:9–191`, a `convertAgentMdToToml()` helper for Codex in `src/utils.ts:151–165`, and the `createHarnessStructure()` dispatch in `src/index.ts:330–344`. Total: ~54 lines, zero duplication.
+The CLI (`init`, `update`) writes no harness-specific files; it only writes the shared `.ai/strikethroo/` workspace. `--harnesses` is parsed and validated against `SUPPORTED_HARNESSES` (`src/types.ts`) by `parseHarnesses`/`validateHarnesses` (`src/utils.ts`), resolved against the saved selection by `resolveInitHarnesses` (`src/resolve-init-harnesses.ts`), and persisted as `harnesses` in `.ai/strikethroo/.init-metadata.json`. Skills reach each harness through `npx skills add e0ipso/strikethroo` or a package manager, not through `init`.
 
-Adding a new harness requires exactly 3 touches: add to the type union, add to the constant array, add a case to the switch. No SKILL.md or `.cjs` bundle contains harness-specific logic.
+Harness-specific behavior lives in the skill runtime under `src/skill-scripts/`: discovery and availability probing (`shared/harness-discovery.ts`, `shared/harness-availability.ts`), per-harness CLI contracts for dispatch (`shared/external-dispatch.ts`), and routing and code review (`route-task-execution.ts`, `code-review.ts`). The `st-*` skill prompts stay harness-agnostic.
 
 <!-- kk:related:start -->
 # Related

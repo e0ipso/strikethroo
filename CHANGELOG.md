@@ -1,3 +1,9 @@
+## [4.9.2](https://github.com/e0ipso/strikethroo/compare/v4.9.1...v4.9.2) (2026-11-30)
+
+### Bug Fixes
+
+* stop installing plan-creator ([#185](https://github.com/e0ipso/strikethroo/issues/185)) ([4ad1da9](https://github.com/e0ipso/strikethroo/commit/4ad1da982427a586e2086efdbf20d57e0d182240)), closes [#184](https://github.com/e0ipso/strikethroo/issues/184)
+
 ## [4.9.1](https://github.com/e0ipso/strikethroo/compare/v4.9.0...v4.9.1) (2026-11-18)
 
 ### Bug Fixes

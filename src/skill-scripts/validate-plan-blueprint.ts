@@ -1,9 +1,8 @@
 import { findStrikethrooRoot } from './shared/root';
 import { getAllPlans } from './shared/plan-scan';
 import { _classifyPlanInput, resolvePlan } from './shared/plan-resolve';
-import { hasExecutionBlueprint } from './shared/blueprint-detection';
-import { countTaskFiles } from './shared/task-count';
-import { validateTaskComplexityScores } from './shared/task-complexity';
+import { hasExecutionBlueprint } from './shared/blueprint-parse';
+import { countTaskFiles, validateTaskComplexityScores } from './shared/task-scan';
 
 interface ValidationResult {
   planFile: string;
@@ -49,10 +48,8 @@ const listAvailablePlans = (startPath: string): string[] => {
   return plans
     .map(p => p.name)
     .sort((a, b) => {
-      const aMatch = a.match(/^(\d+)--/);
-      const bMatch = b.match(/^(\d+)--/);
-      if (!aMatch || !bMatch || !aMatch[1] || !bMatch[1]) return 0;
-      return parseInt(aMatch[1], 10) - parseInt(bMatch[1], 10);
+      const [aId, bId] = [a, b].map(name => /^(\d+)--/.exec(name)?.[1]);
+      return aId && bId ? parseInt(aId, 10) - parseInt(bId, 10) : 0;
     });
 };
 
@@ -65,9 +62,7 @@ const main = (): void => {
     process.exit(1);
   }
 
-  // Classification belongs to `resolvePlan`, which applies the host platform's
-  // absolute-path rule. Pre-classifying here with a POSIX-only test rejected a
-  // Windows path before resolution could recognize it.
+  // The same classifier `resolvePlan` uses, so a Windows path is not rejected early.
   if (_classifyPlanInput(inputId).kind === 'invalid') {
     process.stderr.write(`[ERROR] Invalid plan ID: "${inputId}" is not a valid number\n`);
     process.exit(1);
@@ -114,5 +109,3 @@ const main = (): void => {
 if (require.main === module) {
   main();
 }
-
-export { main };

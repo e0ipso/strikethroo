@@ -1,34 +1,23 @@
-/**
- * Shared loading / error surfaces for data-layer-backed route slots.
- *
- * These are visible, designed surfaces (Tailwind utilities; Plan 102) so an
- * unreachable API renders an explicit error state rather than a crash or a
- * blank screen. They carry no domain data — the actual screen content is owned
- * by later screen tickets. The token-backed colours (`text-ink-*`) flip with
- * the `.dark` theme automatically.
- */
+// An unreachable API is a visible state, never a blank.
 
 import type { ReactNode } from 'react';
-import { cn } from '../vendor/utils/cn';
+import type { Resource } from '../data/api';
 import { StatusPill } from './primitives';
 
-/** Shared surface layout/type for every state slot. */
-const SURFACE = 'flex items-center gap-3 p-7 font-sans text-sm';
+const SURFACE = 'flex items-center gap-3 p-7 font-sans text-sm text-ink-3';
 
-/** A visible loading surface. */
 export function LoadingSurface({ label = 'Loading…' }: { label?: string }) {
   return (
-    <div className={cn(SURFACE, 'text-ink-3')} role="status" aria-live="polite">
+    <div className={SURFACE} role="status" aria-live="polite">
       <StatusPill kind="doing" label="loading" />
       <span>{label}</span>
     </div>
   );
 }
 
-/** A visible error surface — never a blank or a thrown error. */
 export function ErrorSurface({ error }: { error: Error }) {
   return (
-    <div className={cn(SURFACE, 'text-ink-3')} role="alert">
+    <div className={SURFACE} role="alert">
       <StatusPill kind="todo" label="unavailable" />
       <span>
         Could not reach the workspace API. Is the server running?
@@ -39,7 +28,36 @@ export function ErrorSurface({ error }: { error: Error }) {
   );
 }
 
-/** A neutral placeholder shown on the `data` state until a screen ticket lands. */
-export function PlaceholderSurface({ children }: { children: ReactNode }) {
-  return <div className={cn(SURFACE, 'text-ink-2')}>{children}</div>;
+export function NotFoundSurface({ children }: { children: ReactNode }) {
+  return (
+    <div className={SURFACE} role="alert">
+      <StatusPill kind="todo" label="not found" />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+/** `header` shows only above the loading or error surface; `children` gets a re-read error. */
+export function ResourceGate<T>({
+  resource,
+  loadingLabel,
+  header,
+  children,
+}: {
+  resource: Resource<T>;
+  loadingLabel: string;
+  header?: ReactNode;
+  children: (data: T, readError?: Error) => ReactNode;
+}) {
+  if (resource.status === 'data') return <>{children(resource.data, resource.error)}</>;
+  return (
+    <>
+      {header}
+      {resource.status === 'loading' ? (
+        <LoadingSurface label={loadingLabel} />
+      ) : (
+        <ErrorSurface error={resource.error} />
+      )}
+    </>
+  );
 }

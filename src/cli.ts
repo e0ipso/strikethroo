@@ -1,16 +1,11 @@
 #!/usr/bin/env node
-/**
- * CLI Entry Point
- *
- * This file contains the main CLI setup using Commander.js
- * Handles command-line argument parsing and routing to appropriate handlers
- */
+/** CLI entry point: Commander setup and routing to the command handlers. */
 
 import { Command, Option } from 'commander';
 import chalk from 'chalk';
 import { isIP } from 'net';
 import { init } from './index';
-import { InitOptions, UpdateOptions } from './types';
+import { CommandResult, InitOptions, UpdateOptions } from './types';
 import { resolveWorkspaceRoot, isResolveError } from './serve/root';
 import { startServer, defaultAssetsDir, parsePublicUrls } from './serve/server';
 import { exportProfile } from './export-profile';
@@ -18,15 +13,42 @@ import { validateWorkspace } from './validation/workspace';
 import { Finding } from './validation/types';
 import { update } from './update';
 import { getPackageVersion } from './metadata';
+import { errorMessage } from './skill-scripts/shared/primitives';
 
 const program = new Command();
 
-/** `--ignore`: the keep-everything sibling of `--force`. */
-function ignoreOption(): Option {
-  return new Option(
-    '--ignore',
-    'Keep all customized files without prompting (cannot be combined with --force)'
-  ).conflicts('force');
+async function runCommand(action: () => Promise<CommandResult>): Promise<void> {
+  try {
+    const result = await action();
+    process.exit(result.success ? 0 : 1);
+  } catch (error) {
+    console.error(`Unexpected error: ${errorMessage(error)}`);
+    process.exit(1);
+  }
+}
+
+function addRefreshOptions(
+  command: Command,
+  harnessesNote: string,
+  destinationHelp: string
+): Command {
+  return command
+    .option(
+      '--harnesses <value>',
+      `Comma-separated list of harnesses to configure (claude,codex,cursor,gemini,copilot,opencode). ${harnessesNote}`
+    )
+    .option('--destination-directory <path>', destinationHelp)
+    .option('--force', 'Force overwrite all files without prompting')
+    .addOption(
+      new Option(
+        '--ignore',
+        'Keep all customized files without prompting (cannot be combined with --force)'
+      ).conflicts('force')
+    )
+    .option(
+      '--profile <value>',
+      'Strikethroo profile to import: local folder, <user>/<repo> GitHub shorthand, or full git URL'
+    );
 }
 
 program
@@ -34,87 +56,34 @@ program
   .version(getPackageVersion())
   .description('AI-powered task management CLI tool');
 
-program
-  .command('init')
-  .description('Initialize a new Strikethroo project')
-  .option(
-    '--harnesses <value>',
-    'Comma-separated list of harnesses to configure (claude,codex,cursor,gemini,copilot,opencode). Omitted on re-init reuses the saved selection.'
-  )
-  .option(
-    '--destination-directory <path>',
-    'Directory to create project structure in (default: current directory)'
-  )
-  .option('--force', 'Force overwrite all files without prompting')
-  .addOption(ignoreOption())
-  .option(
-    '--profile <value>',
-    'Strikethroo profile to import: local folder, <user>/<repo> GitHub shorthand, or full git URL'
-  )
-  .action(async (options: InitOptions) => {
-    try {
-      // Execute the init command
-      const result = await init(options);
+addRefreshOptions(
+  program.command('init').description('Initialize a new Strikethroo project'),
+  'Omitted on re-init reuses the saved selection.',
+  'Directory to create project structure in (default: current directory)'
+).action((options: InitOptions) => runCommand(() => init(options)));
 
-      // Exit with appropriate code based on result
-      if (result.success) {
-        process.exit(0);
-      } else {
-        process.exit(1);
-      }
-    } catch (error) {
-      console.error(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
-    }
-  });
+addRefreshOptions(
+  program
+    .command('update')
+    .description(
+      'Refresh an initialized workspace and update installed Strikethroo workflow skills'
+    ),
+  'Omitted reuses the saved selection.',
+  'Directory containing the initialized workspace (default: current directory)'
+).action((options: UpdateOptions) => runCommand(() => update(options)));
 
 program
-  .command('update')
-  .description('Refresh an initialized workspace and update installed Strikethroo workflow skills')
-  .option(
-    '--harnesses <value>',
-    'Comma-separated list of harnesses to configure (claude,codex,cursor,gemini,copilot,opencode). Omitted reuses the saved selection.'
-  )
-  .option(
-    '--destination-directory <path>',
-    'Directory containing the initialized workspace (default: current directory)'
-  )
-  .option('--force', 'Force overwrite all files without prompting')
-  .addOption(ignoreOption())
-  .option(
-    '--profile <value>',
-    'Strikethroo profile to import: local folder, <user>/<repo> GitHub shorthand, or full git URL'
-  )
-  .action(async (options: UpdateOptions) => {
-    try {
-      const result = await update(options);
-      process.exit(result.success ? 0 : 1);
-    } catch (error) {
-      console.error(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
-    }
-  });
-
-const exportCommand = program
   .command('export')
-  .description('Export workspace artifacts for reuse elsewhere');
-
-exportCommand
+  .description('Export workspace artifacts for reuse elsewhere')
   .command('profile')
   .description('Package the workspace configuration as a strikethroo profile')
   .requiredOption(
     '--destination-directory <dir>',
     'Directory to write the strikethroo profile package into (must be missing or empty)'
   )
-  .action(async (options: { destinationDirectory: string }) => {
-    try {
-      const result = await exportProfile({ destinationDirectory: options.destinationDirectory });
-      process.exit(result.success ? 0 : 1);
-    } catch (error) {
-      console.error(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
-    }
-  });
+  .action((options: { destinationDirectory: string }) =>
+    runCommand(() => exportProfile({ destinationDirectory: options.destinationDirectory }))
+  );
 
 interface ServeCliOptions {
   host: string;
@@ -125,7 +94,6 @@ interface ServeCliOptions {
   readOnly?: boolean;
 }
 
-/** Commander collector: a repeatable option whose values may be comma lists. */
 const collectList = (value: string, previous: string[] = []): string[] => [
   ...previous,
   ...value.split(','),
@@ -191,14 +159,11 @@ program
         );
       }
     } catch (error) {
-      console.error(
-        `Failed to start serve: ${error instanceof Error ? error.message : String(error)}`
-      );
+      console.error(`Failed to start serve: ${errorMessage(error)}`);
       process.exit(1);
     }
   });
 
-/** One human-readable line per finding: check, path when present, message. */
 const formatFinding = (finding: Finding): string =>
   `${finding.check}  ${finding.path ? `${finding.path}: ` : ''}${finding.message}`;
 
@@ -234,24 +199,19 @@ program
       // Every finding is an error, so emptiness is the whole exit rule.
       process.exit(result.findings.length > 0 ? 1 : 0);
     } catch (error) {
-      console.error(
-        `Failed to validate workspace: ${error instanceof Error ? error.message : String(error)}`
-      );
+      console.error(`Failed to validate workspace: ${errorMessage(error)}`);
       process.exit(1);
     }
   });
 
-// Error handling for unknown commands
 program.on('command:*', async operands => {
   console.error(`Unknown command: ${operands[0]}`);
   console.log('Use --help to see available commands');
   process.exit(1);
 });
 
-// Parse command line arguments
 program.parse();
 
-// If no arguments provided, show help
 if (!process.argv.slice(2).length) {
   program.outputHelp();
   process.exit(0);

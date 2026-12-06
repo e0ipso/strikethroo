@@ -1,45 +1,13 @@
-/**
- * Top chrome bar — ported from the design's app-kit.jsx (Chrome, lines
- * 116–148). Renders optional breadcrumbs, the section title, an optional
- * right-aligned action area, and an optional tab strip with per-tab counts.
- *
- * Presentation-only: it takes typed props and emits the canonical class
- * names. Per-screen tickets supply crumbs/tabs/actions; this ticket only
- * provides the component.
- */
-
 import { Fragment, type CSSProperties, type ReactNode } from 'react';
 
 import { cn } from '../vendor/utils/cn';
 import { useNavigate } from '../router';
 
-/** A tab is either a bare label or a `[label, count]` pair. */
 export type ChromeTab = string | [string, number];
 
-/**
- * A breadcrumb is either a bare label (non-navigable) or a `{ label, href }`
- * pair that navigates to a real route on click. The current/last crumb always
- * renders as inert text even when it carries an `href`.
- */
+/** The last crumb always renders as inert text. */
 export type Crumb = string | { label: string; href: string };
 
-export interface ChromeProps {
-  title: ReactNode;
-  crumbs?: Crumb[];
-  tabs?: ChromeTab[];
-  activeTab?: number;
-  right?: ReactNode;
-  /**
-   * Optional tab-click handler. When provided, tabs become interactive (used
-   * by the Plans section to switch List / Cards / Board in place). When
-   * omitted, tabs stay purely presentational.
-   */
-  onTabSelect?: (index: number) => void;
-  /** Optional inline style merged onto the title `h1` (e.g. extra top padding). */
-  titleStyle?: CSSProperties;
-}
-
-/** The top bar: breadcrumbs, title, actions, and an optional tab strip. */
 export function Chrome({
   title,
   crumbs,
@@ -48,12 +16,19 @@ export function Chrome({
   right,
   onTabSelect,
   titleStyle,
-}: ChromeProps) {
+}: {
+  title: ReactNode;
+  crumbs?: Crumb[];
+  tabs?: ChromeTab[];
+  activeTab?: number;
+  right?: ReactNode;
+  /** Makes the tabs interactive; without it they are presentational. */
+  onTabSelect?: (index: number) => void;
+  titleStyle?: CSSProperties;
+}) {
   const navigate = useNavigate();
   return (
-    // Without a tab strip the chrome content would sit flush on the bottom
-    // border (the design's `.chrome` has zero bottom padding because tabs
-    // normally provide that gap). Restore symmetric spacing when tabless.
+    // Tabs normally provide the bottom gap; a tabless bar pads itself instead.
     <div
       className="border-b border-border px-7 pt-5"
       style={tabs ? undefined : { paddingBottom: 18 }}

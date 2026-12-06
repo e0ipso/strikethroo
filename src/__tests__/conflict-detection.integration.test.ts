@@ -583,6 +583,41 @@ describe('Workspace refresh outcomes', () => {
     }
   });
 
+  it('keeps an edit made to an untouched file while the conflict prompt is open', async () => {
+    const before = (await loadMetadata(metadataPath))!;
+    await fs.writeFile(path.join(workspace, 'config/hooks/PRE_PLAN.md'), '# Mine\n', 'utf-8');
+
+    const profileDir = path.join(sandbox, 'profile');
+    await fs.ensureDir(path.join(profileDir, 'config/hooks'));
+    await fs.writeFile(path.join(profileDir, 'profile.yaml'), PROFILE_MANIFEST, 'utf-8');
+    await fs.writeFile(
+      path.join(profileDir, 'config/hooks/PRE_PHASE.md'),
+      '# PRE_PHASE as the profile ships it\n',
+      'utf-8'
+    );
+
+    // PRE_PHASE is unedited when the refresh starts, so it is not prompted;
+    // the user edits it while answering the prompt for PRE_PLAN.
+    const latePath = path.join(workspace, 'config/hooks/PRE_PHASE.md');
+    const lateEdit = '# Edited during the prompt\n';
+    promptMock.mockImplementation(async conflicts => {
+      await fs.writeFile(latePath, lateEdit, 'utf-8');
+      return new Map(conflicts.map(conflict => [conflict.relativePath, 'keep' as const]));
+    });
+
+    const result = await init({
+      harnesses: 'claude',
+      destinationDirectory: project,
+      profile: profileDir,
+    });
+    expect(result.success).toBe(true);
+    expect(promptedPaths(0)).toEqual(['config/hooks/PRE_PLAN.md']);
+    expect(await fs.readFile(latePath, 'utf-8')).toBe(lateEdit);
+    expect((await loadMetadata(metadataPath))!.files['config/hooks/PRE_PHASE.md']).toBe(
+      before.files['config/hooks/PRE_PHASE.md']
+    );
+  });
+
   it('refreshes every unrelated incoming path around a kept conflict and records what happened', async () => {
     const before = (await loadMetadata(metadataPath))!;
 

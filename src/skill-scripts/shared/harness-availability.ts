@@ -7,7 +7,6 @@ import * as path from 'path';
 import { SUPPORTED_HARNESSES, type Harness } from '../../types';
 import {
   HARNESS_CONFIGURATION_NORMALIZATION_VERSION,
-  loadHarnessConfiguration,
   type NormalizedHarnessInvocation,
 } from './harness-configuration';
 import { resolveExecutablePath } from './executable-resolution';
@@ -31,6 +30,7 @@ import {
   type ModelRequest,
 } from './model-aliases';
 import { cliArgsModelRequests, resolveCliArgs, withoutModelOptions } from './cli-args-models';
+import { isObjectRecord } from './primitives';
 
 export const AVAILABILITY_REGISTRY_VERSION = 8;
 export const AVAILABLE_TTL_MS = 30 * 60 * 1000;
@@ -41,28 +41,6 @@ export const MODEL_MAPPING_PROBE_TIMEOUT_MS = 90_000;
 export const AVAILABILITY_CACHE_RELATIVE_PATH = path.join('runtime', 'harness-availability.json');
 
 const CACHE_VERSION = 2;
-
-export interface HarnessAvailabilityDefinition {
-  executable: string;
-  buildCommand: (cwd: string, cliArgs: readonly string[], prompt: string) => StructuredCommand;
-}
-
-const availabilityDefinition = (harness: Harness): HarnessAvailabilityDefinition => {
-  const adapter = EXTERNAL_HARNESS_ADAPTERS[harness];
-  return {
-    executable: adapter.executable,
-    buildCommand: (cwd, cliArgs, prompt) =>
-      adapter.buildCommand({ cliArgs, workspace: cwd, prompt }),
-  };
-};
-
-export const HARNESS_AVAILABILITY_REGISTRY: Readonly<
-  Record<Harness, HarnessAvailabilityDefinition>
-> = Object.freeze(
-  Object.fromEntries(
-    SUPPORTED_HARNESSES.map(harness => [harness, availabilityDefinition(harness)])
-  ) as Record<Harness, HarnessAvailabilityDefinition>
-);
 
 export interface HarnessAvailabilityOutcome {
   harness: Harness;
@@ -166,31 +144,26 @@ const defaultDependencies: HarnessAvailabilityDependencies = {
 const isHarness = (value: unknown): value is Harness =>
   typeof value === 'string' && SUPPORTED_HARNESSES.includes(value as Harness);
 
-const isCacheEntry = (value: unknown): value is CacheEntry => {
-  if (!value || typeof value !== 'object') return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    typeof entry.key === 'string' &&
-    isHarness(entry.harness) &&
-    typeof entry.available === 'boolean' &&
-    typeof entry.observedAt === 'number' &&
-    Number.isFinite(entry.observedAt) &&
-    typeof entry.expiresAt === 'number' &&
-    Number.isFinite(entry.expiresAt) &&
-    typeof entry.reason === 'string' &&
-    (entry.models === undefined || isModelMap(entry.models))
-  );
-};
+const isCacheEntry = (entry: unknown): entry is CacheEntry =>
+  isObjectRecord(entry) &&
+  typeof entry.key === 'string' &&
+  isHarness(entry.harness) &&
+  typeof entry.available === 'boolean' &&
+  typeof entry.observedAt === 'number' &&
+  Number.isFinite(entry.observedAt) &&
+  typeof entry.expiresAt === 'number' &&
+  Number.isFinite(entry.expiresAt) &&
+  typeof entry.reason === 'string' &&
+  (entry.models === undefined || isModelMap(entry.models));
 
 const emptyCache = (): CacheFile => ({ version: CACHE_VERSION, entries: [] });
 
 const readCache = (cachePath: string): CacheFile => {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
-    if (!parsed || typeof parsed !== 'object') return emptyCache();
-    const record = parsed as Record<string, unknown>;
-    if (record.version !== CACHE_VERSION || !Array.isArray(record.entries)) return emptyCache();
-    return { version: CACHE_VERSION, entries: record.entries.filter(isCacheEntry) };
+    if (!isObjectRecord(parsed) || parsed.version !== CACHE_VERSION) return emptyCache();
+    if (!Array.isArray(parsed.entries)) return emptyCache();
+    return { version: CACHE_VERSION, entries: parsed.entries.filter(isCacheEntry) };
   } catch {
     return emptyCache();
   }
@@ -246,13 +219,10 @@ interface ReadinessEvidence {
   content: string;
 }
 
-const readinessEvidence = (): ReadinessEvidence => {
-  const nonce = randomUUID();
-  return {
-    file: 'strikethroo-readiness.txt',
-    content: `strikethroo-readiness:${nonce}\n`,
-  };
-};
+const readinessEvidence = (): ReadinessEvidence => ({
+  file: 'strikethroo-readiness.txt',
+  content: `strikethroo-readiness:${randomUUID()}\n`,
+});
 
 const readinessPrompt = (evidence: ReadinessEvidence): string =>
   `Run a shell command that creates ${evidence.file} in the current workspace with the exact ` +
@@ -281,11 +251,7 @@ const hasReadinessEvidence = (workspace: string, evidence: ReadinessEvidence): b
   }
 };
 
-/**
- * `task` is native-or-external task routing readiness: the current harness
- * needs no probe. `review` is separate-process reviewer readiness: every
- * harness, the current one included, runs the clean-session review command.
- */
+/** `task`: the current harness needs no probe. `review`: every harness runs the clean-session command. */
 export type AvailabilityPurpose = 'task' | 'review';
 
 export interface CheckHarnessAvailabilityRequest {
@@ -293,14 +259,10 @@ export interface CheckHarnessAvailabilityRequest {
   workspace: string;
   harness?: Harness;
   currentHarness: Harness;
-  invocation?: NormalizedHarnessInvocation;
+  invocation: NormalizedHarnessInvocation;
   /** Defaults to `task`. */
   purpose?: AvailabilityPurpose;
-  /**
-   * Routing model names to map to the harness's listed ids during the probe.
-   * Used only for `task` probes. The model names in the harness's `cli_args`
-   * are always added. Part of the cache key, so a changed set re-probes.
-   */
+  /** `task` probes only; `cli_args` model names are always added. Part of the cache key. */
   modelRequests?: readonly ModelRequest[];
 }
 
@@ -317,15 +279,6 @@ const outcome = (
   reason,
   source: 'probe',
 });
-
-const invocationFor = (
-  request: CheckHarnessAvailabilityRequest,
-  harness: Harness
-): NormalizedHarnessInvocation | undefined => {
-  if (request.invocation) return request.invocation;
-  const loaded = loadHarnessConfiguration(request.strikethrooRoot);
-  return loaded.kind === 'config' ? loaded.config[harness] : undefined;
-};
 
 /** Prove that one configured harness request can run a command that creates a file. */
 export const checkHarnessAvailability = async (
@@ -356,22 +309,21 @@ export const checkHarnessAvailability = async (
   }
   if (purpose === 'task' && harness === request.currentHarness) return bypass(harness);
 
-  const invocation = invocationFor(request, harness);
-  if (!invocation) return outcome(harness, false, now, 'Harness configuration is invalid.');
+  const { invocation } = request;
   if (purpose === 'review') {
     // Depends only on configuration, so it is recomputed instead of cached.
     const cleanSession = validateReviewCliArgs(harness, invocation.cliArgs);
     if (!cleanSession.ok) return outcome(harness, false, now, cleanSession.detail);
   }
 
-  const definition = HARNESS_AVAILABILITY_REGISTRY[harness];
-  const executableIdentity = active.resolveExecutable(definition.executable);
+  const adapter = EXTERNAL_HARNESS_ADAPTERS[harness];
+  const executableIdentity = active.resolveExecutable(adapter.executable);
   if (!executableIdentity)
     return outcome(
       harness,
       false,
       now,
-      `Harness executable '${definition.executable}' was not found on PATH.`
+      `Harness executable '${adapter.executable}' was not found on PATH.`
     );
 
   const modelRequests = mergeModelRequests(
@@ -435,13 +387,12 @@ export const checkHarnessAvailability = async (
       const command =
         purpose === 'review'
           ? buildReviewCommand({ harness, cliArgs, workspace: probeWorkspace, prompt })
-          : definition.buildCommand(probeWorkspace, cliArgs, prompt);
+          : adapter.buildCommand({ cliArgs, workspace: probeWorkspace, prompt });
       return active.runProbe({ ...command, executable: executableIdentity }, timeoutMs);
     };
     let probe = await runWith(probeCliArgs);
-    // A CLI that rejects an unresolved family name in cli_args exits at once.
-    // Retry with the CLI's default model so the probe can still map it — unless
-    // a review probe already ran with verified resolved ids.
+    // A CLI that rejects an unresolved family name exits at once: retry with its
+    // default model so the probe can still map it, unless review ids were verified.
     const withoutModels = withoutModelOptions(harness, probeCliArgs);
     const reviewArgsVerified = purpose === 'review' && resolvedArgs?.kind === 'resolved';
     if (
@@ -464,8 +415,7 @@ export const checkHarnessAvailability = async (
     );
     if (!available || modelRequests.length === 0) return complete(result);
     const models = directMap ?? readModelMapping(probeWorkspace, modelRequests);
-    // A ready harness whose model list could not be read is retried sooner:
-    // until then its names use unverified mappings or pass through.
+    // Without a model list, retry sooner; until then names are unverified or pass through.
     return complete({
       ...result,
       models,

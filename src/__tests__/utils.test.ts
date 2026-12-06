@@ -5,8 +5,12 @@
  * or cause data corruption. Skips simple wrappers and obvious functionality.
  */
 
-import { parseHarnesses, validateHarnesses } from '../utils';
-import { resolveInitHarnesses, normalizeSavedHarnesses } from '../resolve-init-harnesses';
+import {
+  parseHarnesses,
+  validateHarnesses,
+  resolveInitHarnesses,
+  normalizeSavedHarnesses,
+} from '../resolve-init-harnesses';
 import { Harness } from '../types';
 
 describe('Critical Utils Business Logic', () => {

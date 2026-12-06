@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { readYamlFrontmatter, splitFrontmatter } from './task-frontmatter';
 
 /** Preserve the original fences, line endings, and body while replacing the block text. */
@@ -31,6 +33,17 @@ export const extractPlanId = (content: string, _filePath: string): number | null
 /** IDs in generated directory/file names also reserve numbers when metadata needs repair. */
 export const idFromName = (name: string): number | null =>
   parseInteger(/^(?:plan-)?(\d+)--/.exec(name)?.[1]) ?? null;
+
+/** Ids each `.md` file in `dir` reserves: its frontmatter id and its name prefix. */
+export const markdownFileIds = (dir: string): number[] =>
+  fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
+    .flatMap(entry => {
+      const file = path.join(dir, entry.name);
+      return [extractPlanId(fs.readFileSync(file, 'utf8'), file), idFromName(entry.name)];
+    })
+    .filter((id): id is number => id !== null);
 
 export const nextIdAfter = (ids: Iterable<number>): number => {
   let max = 0;

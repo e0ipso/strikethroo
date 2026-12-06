@@ -21,5 +21,3 @@ const main = (): void => {
 if (require.main === module) {
   main();
 }
-
-export { main };

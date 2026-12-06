@@ -1,131 +1,74 @@
 /**
- * Structural checks over the task dependency graph and the execution blueprint:
- * dangling dependency references, dependency cycles, blueprint/task consistency
- * in both directions, agreement among the three coexisting task-id notions, and
- * task-id uniqueness within a plan.
- *
- * Scope is `plans/` only; `archive/` participates solely in plan-id uniqueness.
- * Plan clarification 1 settled that: an archived plan is immutable history, so a
- * content finding against it cannot be acted on and is therefore noise. Plan ids
- * are the exception because continuous numbering across active and archived
- * plans is exactly what stops an archived plan from colliding with a new one.
- *
- * Cycle detection exists nowhere else in this repository. The acyclicity rule is
- * written down only as instructions to a language model
- * (`src/skill-prompts/_partials/validation-checklist.md.hbs`, the
- * `POST_TASK_GENERATION_ALL` hook). Today a cycle is a display defect in the
- * viewer plus a permanent, undiagnosed "phase not ready" stall from
- * `collectTaskReadinessIssues` — which is why naming the participating task ids
- * in the message is the point of the check, not a nicety.
- *
- * The blueprint parser is `parseBlueprintPhases` in
- * `src/skill-scripts/shared/blueprint-parse.ts`, the one implementation the
- * viewer and the readiness check also use. Its `TASK_REF_RE` matches the first
- * `Task NN` in any bulleted line, so prose in a blueprint bullet can yield a
- * phantom reference; the `blueprint/reference-unresolved` message spells that
- * case out.
- *
- * `findStrikethrooRoot` is never imported: it terminates the process on a
- * schema-version mismatch. The root arrives already resolved.
+ * Dependency-graph, blueprint, and id checks. Only `plans/` is checked, since
+ * archived plans are immutable history; `archive/` joins only the plan-id
+ * uniqueness check. Nothing else detects cycles, which otherwise show up as an
+ * undiagnosed "phase not ready" stall, so the finding names the task ids.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import { extractBody } from '../serve/markdown';
+import { listEntries } from './strict-pass';
 import { scanTasks, type Task } from '../serve/derivation';
-import { parseBlueprintPhases, type BlueprintPhase } from '../skill-scripts/shared/blueprint-parse';
+import { parseBlueprintPhases } from '../skill-scripts/shared/blueprint-parse';
 import { getAllPlans } from '../skill-scripts/shared/plan-scan';
 import { Finding } from './types';
 
-/** Leading `NN--` numeric prefix of a task filename — the id notion `findTaskFile` uses. */
+/** The id notion `findTaskFile` uses. */
 const FILENAME_PREFIX_RE = /^(\d+)--/;
 
-/** One plan under `plans/`, with everything the checks below need. */
 interface PlanContext {
-  /** Composite directory name, e.g. `110--strikethroo-validate-command`. */
   name: string;
-  /** Workspace-relative path of the plan directory. */
+  /** Workspace-relative. */
   relDir: string;
-  /** Workspace-relative path of the plan markdown file, or undefined when absent. */
   relPlanFile: string | undefined;
-  /** Plan markdown body (after frontmatter); empty when no plan file was found. */
+  /** Empty when no plan file was found. */
   body: string;
   tasks: Task[];
 }
 
-/** Ascending numeric sort, for stable id lists in messages. */
 const byNumber = (a: number, b: number): number => a - b;
+const byText = (a: string, b: string): number => a.localeCompare(b);
 
-/** Sorted directory names under `<root>/<area>`. Missing or unreadable dir -> []. */
-const listPlanDirNames = (root: string, area: 'plans' | 'archive'): string[] => {
-  try {
-    return fs
-      .readdirSync(path.join(root, area), { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
-      .map(entry => entry.name)
-      .sort((a, b) => a.localeCompare(b));
-  } catch {
-    return [];
-  }
-};
-
-/**
- * Picks the plan document inside a plan directory: the first `plan-*.md` in
- * sorted order, falling back to the first `*.md`. Sorting keeps the choice
- * independent of `readdirSync` order.
- */
+/** The first `plan-*.md`, else the first `*.md`, in sorted order. */
 const findPlanFile = (planDir: string): string | undefined => {
-  let names: string[];
-  try {
-    names = fs
-      .readdirSync(planDir, { withFileTypes: true })
-      .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
-      .map(entry => entry.name)
-      .sort((a, b) => a.localeCompare(b));
-  } catch {
-    return undefined;
-  }
+  const names = listEntries(planDir, 'file')
+    .filter(name => name.endsWith('.md'))
+    .sort(byText);
   return names.find(name => name.startsWith('plan-')) ?? names[0];
 };
 
-/** Builds the per-plan context for every directory under `plans/`. Never throws. */
 const collectPlans = (root: string): PlanContext[] =>
-  listPlanDirNames(root, 'plans').map(name => {
-    const planDir = path.join(root, 'plans', name);
-    const planFile = findPlanFile(planDir);
-    let body = '';
-    if (planFile !== undefined) {
-      try {
-        body = extractBody(fs.readFileSync(path.join(planDir, planFile), 'utf8'));
-      } catch {
-        body = '';
+  listEntries(path.join(root, 'plans'), 'directory')
+    .sort(byText)
+    .map(name => {
+      const planDir = path.join(root, 'plans', name);
+      const planFile = findPlanFile(planDir);
+      let body = '';
+      if (planFile !== undefined) {
+        try {
+          body = extractBody(fs.readFileSync(path.join(planDir, planFile), 'utf8'));
+        } catch {
+          // An unreadable plan file reads as empty.
+        }
       }
-    }
-    return {
-      name,
-      relDir: path.join('plans', name),
-      relPlanFile: planFile === undefined ? undefined : path.join('plans', name, planFile),
-      body,
-      tasks: scanTasks(planDir),
-    };
-  });
+      return {
+        name,
+        relDir: path.join('plans', name),
+        relPlanFile: planFile === undefined ? undefined : path.join('plans', name, planFile),
+        body,
+        tasks: scanTasks(planDir),
+      };
+    });
 
-/** The `NN` prefix of a task filename, or undefined when the name has none. */
 const filenameId = (file: string): number | undefined => {
-  const match = file.match(FILENAME_PREFIX_RE);
-  if (!match || match[1] === undefined) return undefined;
-  const parsed = parseInt(match[1], 10);
-  return Number.isNaN(parsed) ? undefined : parsed;
+  const digits = FILENAME_PREFIX_RE.exec(file)?.[1];
+  return digits === undefined ? undefined : parseInt(digits, 10);
 };
 
-/**
- * The id a task answers to. Frontmatter wins because it is the notion the viewer
- * and the dependency graph use; the filename prefix is the fallback so a task
- * with unparsable frontmatter still participates instead of vanishing.
- */
+/** Frontmatter id first; the filename prefix keeps a task with broken frontmatter in play. */
 const effectiveId = (task: Task): number | undefined => task.id ?? filenameId(task.file);
 
-/** Every id one task can be addressed by, across notions; deduplicated. */
 const notionIds = (task: Task): number[] => {
   const ids: number[] = [];
   if (typeof task.id === 'number') ids.push(task.id);
@@ -135,35 +78,19 @@ const notionIds = (task: Task): number[] => {
 };
 
 /**
- * Every id by which a task in this plan can be addressed, across all notions.
- *
- * A reference resolves if *any* notion matches. That keeps a single id
- * disagreement from being reported three times: `identity/task-id-mismatch`
- * already names the root cause, so the dependency and blueprint checks stay
- * quiet about the same file.
+ * A reference resolves if any notion matches, so an id disagreement is reported
+ * once, by `identity/task-id-mismatch`, not again by the dependency and
+ * blueprint checks.
  */
 const resolvableIds = (tasks: Task[]): Set<number> => new Set(tasks.flatMap(notionIds));
 
-/**
- * Canonical key for a cycle, invariant under rotation: rotate so the smallest id
- * leads. Two DFS entry points reaching the same cycle then produce one finding.
- */
+/** Rotates the smallest id first, so two DFS entries into one cycle give one finding. */
 const cycleKey = (cycle: number[]): string => {
-  let pivot = 0;
-  for (let i = 1; i < cycle.length; i++) {
-    if ((cycle[i] as number) < (cycle[pivot] as number)) pivot = i;
-  }
+  const pivot = cycle.indexOf(Math.min(...cycle));
   return [...cycle.slice(pivot), ...cycle.slice(0, pivot)].join('>');
 };
 
-/**
- * Finds every distinct dependency cycle by depth-first search with a recursion
- * stack (white/grey/black colouring). Graphs here hold a handful of tasks, so
- * recursion depth is a non-issue. The stack slice is what supplies the member
- * list the finding message must name.
- *
- * @param edges - task id -> ids it depends on, restricted to ids in this plan.
- */
+/** Colouring DFS; the grey stack slice names the cycle's members. */
 const findCycles = (edges: Map<number, number[]>): number[][] => {
   const GREY = 1;
   const BLACK = 2;
@@ -180,14 +107,12 @@ const findCycles = (edges: Map<number, number[]>): number[][] => {
       if (state === undefined) {
         visit(next);
       } else if (state === GREY) {
-        const start = stack.indexOf(next);
-        if (start !== -1) {
-          const cycle = stack.slice(start);
-          const key = cycleKey(cycle);
-          if (!seen.has(key)) {
-            seen.add(key);
-            cycles.push(cycle);
-          }
+        // Grey means on the stack, so `indexOf` always finds it.
+        const cycle = stack.slice(stack.indexOf(next));
+        const key = cycleKey(cycle);
+        if (!seen.has(key)) {
+          seen.add(key);
+          cycles.push(cycle);
         }
       }
     }
@@ -201,7 +126,6 @@ const findCycles = (edges: Map<number, number[]>): number[][] => {
   return cycles;
 };
 
-/** Cycles and dangling dependency references for one plan. */
 const dependencyFindings = (plan: PlanContext): Finding[] => {
   const findings: Finding[] = [];
   const known = resolvableIds(plan.tasks);
@@ -219,9 +143,7 @@ const dependencyFindings = (plan: PlanContext): Finding[] => {
     }
   }
 
-  // The graph is built over frontmatter ids only: that is the notion the viewer
-  // and `inferPhases` traverse, so it is the notion in which a cycle actually
-  // stalls execution.
+  // Frontmatter ids only: the notion `inferPhases` traverses, where a cycle stalls.
   const graphIds = new Set(
     plan.tasks.map(task => task.id).filter((id): id is number => typeof id === 'number')
   );
@@ -251,12 +173,10 @@ const dependencyFindings = (plan: PlanContext): Finding[] => {
   return findings;
 };
 
-/** Blueprint <-> task consistency, in both directions, for one plan. */
 const blueprintFindings = (plan: PlanContext): Finding[] => {
-  const phases: BlueprintPhase[] | undefined = parseBlueprintPhases(plan.body);
-  // No blueprint section (or one with no phase headings) is a legitimate state
-  // for a drafted plan, not a defect. Nothing to reconcile against.
-  if (!phases || phases.length === 0) return [];
+  const phases = parseBlueprintPhases(plan.body);
+  // A drafted plan legitimately has no blueprint.
+  if (!phases?.length) return [];
 
   const findings: Finding[] = [];
   const known = resolvableIds(plan.tasks);
@@ -281,13 +201,7 @@ const blueprintFindings = (plan: PlanContext): Finding[] => {
   for (const task of plan.tasks) {
     const id = effectiveId(task);
     if (id === undefined) continue;
-    // Symmetric with the incoming direction above, which resolves through
-    // `resolvableIds`: a task counts as scheduled when *any* of its notions is
-    // named by a phase. Keying this sweep on `effectiveId` alone would report a
-    // file whose frontmatter id and filename prefix disagree as unscheduled
-    // even though a phase names it by filename — a second finding for a root
-    // cause `identity/task-id-mismatch` already reports, carrying remediation
-    // ("Add it to a phase") that is wrong for that cause.
+    // Any notion counts, as in `resolvableIds`.
     if (notionIds(task).some(notion => scheduled.has(notion))) continue;
     findings.push({
       check: 'blueprint/task-in-no-phase',
@@ -299,14 +213,24 @@ const blueprintFindings = (plan: PlanContext): Finding[] => {
   return findings;
 };
 
-/** Task-id agreement across notions, plus per-plan task-id uniqueness. */
+/** Ids claimed by two or more labels, sorted. */
+const duplicateIds = (
+  pairs: ReadonlyArray<readonly [number, string]>
+): Array<[number, string[]]> => {
+  const byId = new Map<number, string[]>();
+  for (const [id, label] of pairs) byId.set(id, [...(byId.get(id) ?? []), label]);
+  return [...byId.entries()]
+    .filter(([, labels]) => labels.length > 1)
+    .sort(([a], [b]) => byNumber(a, b))
+    .map(([id, labels]) => [id, labels.sort(byText)]);
+};
+
 const taskIdentityFindings = (plan: PlanContext): Finding[] => {
   const findings: Finding[] = [];
 
   for (const task of plan.tasks) {
     const fromName = filenameId(task.file);
-    if (typeof task.id !== 'number' || fromName === undefined) continue;
-    if (task.id === fromName) continue;
+    if (task.id === undefined || fromName === undefined || task.id === fromName) continue;
     findings.push({
       check: 'identity/task-id-mismatch',
       path: path.join(plan.relDir, 'tasks', task.file),
@@ -314,17 +238,11 @@ const taskIdentityFindings = (plan: PlanContext): Finding[] => {
     });
   }
 
-  // Task ids are unique *within a plan* only: `config/STRIKETHROO.md` specifies
-  // auto-incremental ids that restart at 01 per plan, so a global check would
-  // flag every healthy multi-plan workspace.
-  const byId = new Map<number, string[]>();
-  for (const task of plan.tasks) {
-    if (typeof task.id !== 'number') continue;
-    byId.set(task.id, [...(byId.get(task.id) ?? []), task.file]);
-  }
-  for (const id of [...byId.keys()].sort(byNumber)) {
-    const files = [...(byId.get(id) ?? [])].sort((a, b) => a.localeCompare(b));
-    if (files.length < 2) continue;
+  // Per plan only: task ids restart at 01 in every plan.
+  const ids = plan.tasks.flatMap(task =>
+    typeof task.id === 'number' ? [[task.id, task.file] as const] : []
+  );
+  for (const [id, files] of duplicateIds(ids)) {
     findings.push({
       check: 'identity/duplicate-task-id',
       path: plan.relDir,
@@ -335,33 +253,14 @@ const taskIdentityFindings = (plan: PlanContext): Finding[] => {
   return findings;
 };
 
-/**
- * Plan-id uniqueness across `plans/` and `archive/` together — the only check
- * that reads `archive/`. Continuous numbering across both trees is what keeps a
- * newly created plan from colliding with an archived one.
- */
-const planIdFindings = (root: string): Finding[] => {
-  const byId = new Map<number, string[]>();
-  for (const entry of getAllPlans(root)) {
-    byId.set(entry.id, [...(byId.get(entry.id) ?? []), path.relative(root, entry.file)]);
-  }
+const planIdFindings = (root: string): Finding[] =>
+  duplicateIds(
+    getAllPlans(root).map(entry => [entry.id, path.relative(root, entry.file)] as const)
+  ).map(([id, files]) => ({
+    check: 'identity/duplicate-plan-id',
+    message: `Plan id ${id} is claimed by ${files.length} plans across plans/ and archive/: ${files.join(', ')}. Plan ids must be unique across both, since numbering continues when a plan is archived.`,
+  }));
 
-  const findings: Finding[] = [];
-  for (const id of [...byId.keys()].sort(byNumber)) {
-    const files = [...(byId.get(id) ?? [])].sort((a, b) => a.localeCompare(b));
-    if (files.length < 2) continue;
-    findings.push({
-      check: 'identity/duplicate-plan-id',
-      message: `Plan id ${id} is claimed by ${files.length} plans across plans/ and archive/: ${files.join(', ')}. Plan ids must be unique across both, since numbering continues when a plan is archived.`,
-    });
-  }
-  return findings;
-};
-
-/**
- * Runs the graph and identity checks against an already-resolved absolute
- * workspace root. Pure: reads only, never writes, never exits.
- */
 export function graphChecks(root: string): Finding[] {
   const plans = collectPlans(root);
   return [

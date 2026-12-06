@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 /** Per-dispatch collision token for the delimiters. Not a secret; the reviewer sees it. */
 export const makeDeliveryToken = (): string => crypto.randomBytes(6).toString('hex');
 
-/** Both ends of the channel use these; a drift would silently disable delivery. */
+/** Shared by both ends of the channel; a drift would silently disable delivery. */
 const beginMarker = (token: string): string => `<<<BEGIN REVIEW XML ${token}>>>`;
 const endMarker = (token: string): string => `<<<END REVIEW XML ${token}>>>`;
 
@@ -12,10 +12,8 @@ const endMarker = (token: string): string => `<<<END REVIEW XML ${token}>>>`;
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 /**
- * The last complete token-bearing region of reviewer stdout that looks like an
- * XML document. Last, because a harness may print the block twice; XML-shaped,
- * because the prompt itself contains the markers. `null` keeps the caller's
- * `findings-absent` outcome.
+ * The last XML-shaped region between the markers: a harness may print the
+ * block twice, and the prompt itself contains the markers.
  */
 export const extractReviewDocument = (stdout: string, token: string): string | null => {
   const clean = stdout.replace(ANSI_PATTERN, '');
@@ -46,15 +44,10 @@ export interface ReviewerPromptInput {
   baseCommit: string;
   diff: string;
   skillInstructions: string;
-  /** This dispatch's collision token, spliced into the delivery delimiters. */
   deliveryToken: string;
 }
 
-/**
- * The reviewer dispatch. Travels on stdin, so it is neither argv-visible nor
- * bounded by ARG_MAX. Markers, not a fence, delimit the diff: a markdown diff
- * contains fences.
- */
+/** Markers, not a fence, delimit the diff: a markdown diff contains fences. */
 export const buildReviewerPrompt = (input: ReviewerPromptInput): string =>
   `Strikethroo code review gate — Plan ${input.planId}.
 

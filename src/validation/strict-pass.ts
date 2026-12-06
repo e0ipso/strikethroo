@@ -36,19 +36,14 @@ const malformedField = (
   message: `${kind === 'plan' ? 'Plan' : 'Task'} frontmatter field \`${field}\` is \`${renderValue(value)}\`, which is not ${expectation}.`,
 });
 
-const checkField = (
-  kind: DocKind,
-  relPath: string,
-  fields: Fields,
-  field: string,
-  isValid: (value: unknown) => boolean,
-  expectation: string
-): Finding[] => {
-  if (!own(fields, field)) return [missingField(kind, relPath, field)];
-  return isValid(fields[field])
-    ? []
-    : [malformedField(kind, relPath, field, fields[field], expectation)];
-};
+const fieldChecker =
+  (kind: DocKind, relPath: string, fields: Fields) =>
+  (field: string, isValid: (value: unknown) => boolean, expectation: string): Finding[] => {
+    if (!own(fields, field)) return [missingField(kind, relPath, field)];
+    return isValid(fields[field])
+      ? []
+      : [malformedField(kind, relPath, field, fields[field], expectation)];
+  };
 
 const checkListField = (
   relPath: string,
@@ -75,28 +70,22 @@ const checkListField = (
       ];
 };
 
-const checkPlanFields = (relPath: string, fields: Fields): Finding[] => [
-  ...checkField('plan', relPath, fields, 'id', isTaskId, 'a non-negative integer'),
-  ...checkField(
-    'plan',
-    relPath,
-    fields,
-    'summary',
-    value => typeof value === 'string' && value.length > 0,
-    'a non-empty string'
-  ),
-  ...checkField(
-    'plan',
-    relPath,
-    fields,
-    'created',
-    value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value),
-    'a YYYY-MM-DD date'
-  ),
-];
+const checkPlanFields = (relPath: string, fields: Fields): Finding[] => {
+  const check = fieldChecker('plan', relPath, fields);
+  return [
+    ...check('id', isTaskId, 'a non-negative integer'),
+    ...check('summary', v => typeof v === 'string' && v.length > 0, 'a non-empty string'),
+    ...check(
+      'created',
+      v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v),
+      'a YYYY-MM-DD date'
+    ),
+  ];
+};
 
 const checkTaskFields = (relPath: string, fields: Fields): Finding[] => {
-  const findings = checkField('task', relPath, fields, 'id', isTaskId, 'a non-negative integer');
+  const check = fieldChecker('task', relPath, fields);
+  const findings = check('id', isTaskId, 'a non-negative integer');
   if (!own(fields, 'status')) findings.push(missingField('task', relPath, 'status'));
   else if (
     typeof fields.status !== 'string' ||
@@ -132,8 +121,8 @@ const checkTaskFields = (relPath: string, fields: Fields): Finding[] => {
   return findings;
 };
 
-/** Lists the names of a directory's entries of one type; missing/unreadable yields none. */
-const listEntries = (dir: string, want: 'file' | 'directory'): string[] => {
+/** A missing or unreadable directory lists nothing. */
+export const listEntries = (dir: string, want: 'file' | 'directory'): string[] => {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -143,10 +132,6 @@ const listEntries = (dir: string, want: 'file' | 'directory'): string[] => {
   return entries.filter(e => (want === 'file' ? e.isFile() : e.isDirectory())).map(e => e.name);
 };
 
-/**
- * Reads and checks one document, converting an unreadable file or an absent
- * frontmatter block into a finding rather than a throw.
- */
 const checkDocument = (absPath: string, relPath: string, kind: DocKind): Finding[] => {
   let content: string;
   try {
@@ -185,14 +170,6 @@ const TASKS_DIR = 'tasks';
 const PLAN_FILE_RE = /^plan-.*\.md$/;
 const MARKDOWN_RE = /\.md$/;
 
-/**
- * Runs the strict frontmatter pass against an already-resolved absolute
- * workspace root. Pure: reads only, never writes, never exits.
- *
- * @param root - Absolute path to the `.ai/strikethroo` directory.
- * @returns One finding per proven frontmatter defect, each carrying a
- *          workspace-relative `path`.
- */
 export function strictPass(root: string): Finding[] {
   const findings: Finding[] = [];
   const plansRoot = path.join(root, PLANS_DIR);

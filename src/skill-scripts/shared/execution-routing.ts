@@ -3,18 +3,11 @@ import * as fs from 'fs';
 
 import { WORKSPACE_CONFIG_RELPATH, parseWorkspaceConfiguration } from './workspace-configuration';
 import { rewriteFrontmatter } from './frontmatter';
+import { isObjectRecord, unknownKeys } from './primitives';
 
 /**
- * Execution routing configuration and generation-time profile persistence.
- * Generation validates the complete task-to-profile classification and stores
- * only the durable profile name. Concrete target selection belongs to task
- * dispatch, where current executable availability can be evaluated.
- */
-
-/**
- * The workspace's single structured configuration file. Every configurable
- * feature claims one top-level section in it; this module owns only the
- * `execution_routing` section and ignores the rest.
+ * Generation stores only the durable profile name; target selection belongs to
+ * dispatch, where availability can be checked.
  */
 export { WORKSPACE_CONFIG_RELPATH } from './workspace-configuration';
 export const EXECUTION_ROUTING_SECTION = 'execution_routing';
@@ -43,14 +36,18 @@ export type RoutingConfigResult =
   | { kind: 'config'; config: RoutingConfig }
   | { kind: 'invalid'; errors: string[] };
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
-/** Profile identity is exact, but must contain a non-whitespace character. */
+/** Exact, but must contain a non-whitespace character. */
 export const isExecutionProfileName = isNonEmptyString;
+
+const rejectInto =
+  (errors: string[]) =>
+  (message: string): null => {
+    errors.push(message);
+    return null;
+  };
 
 const validateTarget = (
   profileName: string,
@@ -59,38 +56,26 @@ const validateTarget = (
   supportedHarnesses: readonly string[],
   errors: string[]
 ): RoutingTarget | null => {
+  const reject = rejectInto(errors);
   const label = `profile "${profileName}" models[${index}]`;
-  if (!isPlainObject(raw)) {
-    errors.push(`${label} must be a mapping with an exact "model" string.`);
-    return null;
-  }
-  for (const key of Object.keys(raw)) {
-    if (key !== 'model' && key !== 'harness' && key !== 'reasoning_effort') {
-      errors.push(`${label} has unknown key "${key}".`);
-      return null;
-    }
-  }
-  if (!isNonEmptyString(raw.model)) {
-    errors.push(`${label} requires a non-empty exact "model" string.`);
-    return null;
-  }
+  if (!isObjectRecord(raw))
+    return reject(`${label} must be a mapping with an exact "model" string.`);
+  const unknownTargetKey = unknownKeys(raw, ['model', 'harness', 'reasoning_effort'])[0];
+  if (unknownTargetKey !== undefined)
+    return reject(`${label} has unknown key "${unknownTargetKey}".`);
+  if (!isNonEmptyString(raw.model))
+    return reject(`${label} requires a non-empty exact "model" string.`);
   const target: RoutingTarget = { model: raw.model };
   if ('harness' in raw) {
-    if (!isNonEmptyString(raw.harness)) {
-      errors.push(`${label} "harness" must be a non-empty string when provided.`);
-      return null;
-    }
-    if (!supportedHarnesses.includes(raw.harness)) {
-      errors.push(`${label} harness "${raw.harness}" is not a supported harness.`);
-      return null;
-    }
+    if (!isNonEmptyString(raw.harness))
+      return reject(`${label} "harness" must be a non-empty string when provided.`);
+    if (!supportedHarnesses.includes(raw.harness))
+      return reject(`${label} harness "${raw.harness}" is not a supported harness.`);
     target.harness = raw.harness;
   }
   if ('reasoning_effort' in raw) {
-    if (!isNonEmptyString(raw.reasoning_effort)) {
-      errors.push(`${label} "reasoning_effort" must be a non-empty string when provided.`);
-      return null;
-    }
+    if (!isNonEmptyString(raw.reasoning_effort))
+      return reject(`${label} "reasoning_effort" must be a non-empty string when provided.`);
     target.reasoning_effort = raw.reasoning_effort;
   }
   return target;
@@ -102,35 +87,23 @@ const validateProfile = (
   supportedHarnesses: readonly string[],
   errors: string[]
 ): RoutingProfile | null => {
-  if (!isExecutionProfileName(name)) {
-    errors.push('execution profile names must be non-empty strings.');
-    return null;
-  }
-  if (!isPlainObject(raw)) {
-    errors.push(`profile "${name}" must be a mapping with "description" and "models".`);
-    return null;
-  }
-  if ('resolver' in raw) {
-    errors.push(
+  const reject = rejectInto(errors);
+  if (!isExecutionProfileName(name))
+    return reject('execution profile names must be non-empty strings.');
+  if (!isObjectRecord(raw))
+    return reject(`profile "${name}" must be a mapping with "description" and "models".`);
+  if ('resolver' in raw)
+    return reject(
       `profile "${name}" configures a per-profile resolver; only the single ` +
         'top-level "resolver" is supported.'
     );
-    return null;
-  }
-  for (const key of Object.keys(raw)) {
-    if (key !== 'description' && key !== 'models') {
-      errors.push(`profile "${name}" has unknown key "${key}".`);
-      return null;
-    }
-  }
-  if (!isNonEmptyString(raw.description)) {
-    errors.push(`profile "${name}" requires a non-empty LLM-facing "description".`);
-    return null;
-  }
-  if (!Array.isArray(raw.models) || raw.models.length === 0) {
-    errors.push(`profile "${name}" requires a non-empty ordered "models" array.`);
-    return null;
-  }
+  const unknownProfileKey = unknownKeys(raw, ['description', 'models'])[0];
+  if (unknownProfileKey !== undefined)
+    return reject(`profile "${name}" has unknown key "${unknownProfileKey}".`);
+  if (!isNonEmptyString(raw.description))
+    return reject(`profile "${name}" requires a non-empty LLM-facing "description".`);
+  if (!Array.isArray(raw.models) || raw.models.length === 0)
+    return reject(`profile "${name}" requires a non-empty ordered "models" array.`);
   const targets: RoutingTarget[] = [];
   for (let i = 0; i < raw.models.length; i += 1) {
     const target = validateTarget(name, i, raw.models[i], supportedHarnesses, errors);
@@ -141,13 +114,8 @@ const validateProfile = (
 };
 
 /**
- * Loads and validates the `execution_routing` section of the workspace's
- * generic `config/config.yaml`. An absent file is `no-config`; an absent or
- * empty section (or empty `profiles`) is `disabled`. Both mean "generate
- * tasks without execution metadata", the pre-routing behavior. The optional
- * `enabled` key is `disabled` when false regardless of profiles, and absent
- * means enabled. Top-level keys other than the routing section belong to
- * other features and are ignored here.
+ * An absent file is `no-config`; an absent or empty section, empty `profiles`,
+ * or `enabled: false` is `disabled`. Both mean no execution metadata.
  */
 export const loadRoutingConfig = (
   strikethrooRoot: string,
@@ -166,7 +134,7 @@ export const loadRoutingConfig = (
   const { document } = parsed;
 
   if (document === null || document === undefined) return { kind: 'disabled' };
-  if (!isPlainObject(document)) {
+  if (!isObjectRecord(document)) {
     return { kind: 'invalid', errors: ['config.yaml must be a YAML mapping.'] };
   }
 
@@ -174,21 +142,15 @@ export const loadRoutingConfig = (
   if (section === null || section === undefined) return { kind: 'disabled' };
 
   const errors: string[] = [];
-  if (!isPlainObject(section)) {
+  if (!isObjectRecord(section)) {
     return {
       kind: 'invalid',
       errors: [`config.yaml "${EXECUTION_ROUTING_SECTION}" must be a YAML mapping.`],
     };
   }
-  for (const key of Object.keys(section)) {
-    if (
-      key !== 'enabled' &&
-      key !== 'allow_external_harness_execution' &&
-      key !== 'profiles' &&
-      key !== 'resolver'
-    ) {
-      errors.push(`${EXECUTION_ROUTING_SECTION} has unknown key "${key}".`);
-    }
+  const sectionKeys = ['enabled', 'allow_external_harness_execution', 'profiles', 'resolver'];
+  for (const key of unknownKeys(section, sectionKeys)) {
+    errors.push(`${EXECUTION_ROUTING_SECTION} has unknown key "${key}".`);
   }
   if (
     'allow_external_harness_execution' in section &&
@@ -206,10 +168,9 @@ export const loadRoutingConfig = (
     if (!section.enabled)
       return errors.length > 0 ? { kind: 'invalid', errors } : { kind: 'disabled' };
   }
-  // A bare `profiles:` key (everything commented out) reads as null; treat it
-  // like the shipped `profiles: {}` template — routing configured off.
+  // A bare `profiles:` (all commented out) reads as null: the shipped `{}`.
   const rawProfiles = 'profiles' in section && section.profiles == null ? {} : section.profiles;
-  if (!('profiles' in section) || !isPlainObject(rawProfiles)) {
+  if (!('profiles' in section) || !isObjectRecord(rawProfiles)) {
     errors.push(`${EXECUTION_ROUTING_SECTION} requires a "profiles" mapping.`);
     return { kind: 'invalid', errors };
   }
@@ -223,11 +184,11 @@ export const loadRoutingConfig = (
   let resolverScript: string | undefined;
   if ('resolver' in section) {
     const resolver = section.resolver;
-    if (!isPlainObject(resolver) || !isNonEmptyString(resolver.script)) {
+    if (!isObjectRecord(resolver) || !isNonEmptyString(resolver.script)) {
       errors.push('resolver must be a mapping with a non-empty "script" path.');
     } else {
-      for (const key of Object.keys(resolver)) {
-        if (key !== 'script') errors.push(`resolver has unknown key "${key}".`);
+      for (const key of unknownKeys(resolver, ['script'])) {
+        errors.push(`resolver has unknown key "${key}".`);
       }
       resolverScript = resolver.script;
     }
@@ -247,18 +208,14 @@ export type AssignmentResult =
   | { kind: 'assignments'; assignments: Map<number, string> }
   | { kind: 'invalid'; errors: string[] };
 
-/**
- * Validates the transient LLM task-to-profile mapping: every generated task
- * ID exactly once, no unknown task IDs, only configured profile names.
- * Missing, duplicate, or unknown assignments are failures — never guesses.
- */
+/** Every task exactly once, only configured profiles. Anything else fails, never guesses. */
 export const validateAssignments = (
   rawMap: unknown,
   taskIds: readonly number[],
   profileNames: readonly string[]
 ): AssignmentResult => {
   const errors: string[] = [];
-  if (!isPlainObject(rawMap)) {
+  if (!isObjectRecord(rawMap)) {
     return {
       kind: 'invalid',
       errors: ['assignment map must be a JSON object of task-ID to profile-name.'],
@@ -297,10 +254,8 @@ export const validateAssignments = (
 };
 
 /**
- * Writes one `execution_profile` scalar into a task document's leading YAML
- * frontmatter, preserving every unrelated byte. The unreleased root-level
- * `execution` mapping is removed when encountered so generation never leaves
- * concrete target metadata behind. Re-running is idempotent.
+ * Preserves every unrelated byte and is idempotent. The unreleased root-level
+ * `execution` mapping is removed so no concrete target metadata is left behind.
  */
 export const writeExecutionProfileFrontmatter = (taskMarkdown: string, profile: string): string =>
   rewriteFrontmatter(taskMarkdown, frontmatter => {

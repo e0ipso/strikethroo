@@ -1,46 +1,55 @@
-/**
- * Resolve harness selection for init (and future update) commands.
- *
- * Order: explicit --harnesses first, saved metadata second, otherwise error.
- */
+/** Harness selection for init and update: explicit `--harnesses`, else saved metadata. */
 
 import { Harness, SUPPORTED_HARNESSES } from './types';
-import { parseHarnesses, validateHarnesses } from './utils';
+
+const isSupported = (harness: string): harness is Harness =>
+  SUPPORTED_HARNESSES.includes(harness as Harness);
 
 export interface ResolveInitHarnessesInput {
-  /**
-   * Raw value from --harnesses when the flag was supplied.
-   * Omitted (undefined) is distinct from an explicit empty string.
-   */
+  /** Raw `--harnesses` value. `undefined` (flag absent) differs from `''`. */
   explicit?: string;
-  /**
-   * Harness list from existing .init-metadata.json, if any.
-   */
   saved?: Harness[];
 }
 
-/**
- * Normalize a persisted harness list. Invalid or empty values are treated as absent.
- */
-export function normalizeSavedHarnesses(saved: unknown): Harness[] | undefined {
-  if (!Array.isArray(saved) || saved.length === 0) {
-    return undefined;
+export function parseHarnesses(value: string): Harness[] {
+  if (!value.trim()) {
+    throw new Error('Harnesses parameter cannot be empty');
   }
 
-  const harnesses = saved.map(entry => String(entry).trim().toLowerCase()) as Harness[];
-  const invalid = harnesses.filter(h => !SUPPORTED_HARNESSES.includes(h));
-  if (invalid.length > 0 || harnesses.length === 0) {
-    return undefined;
+  const harnesses = value
+    .split(',')
+    .map(a => a.trim().toLowerCase())
+    .filter(a => a.length > 0);
+
+  const invalidHarnesses = harnesses.filter(harness => !isSupported(harness));
+  if (invalidHarnesses.length > 0) {
+    throw new Error(
+      `Invalid harness(es): ${invalidHarnesses.join(', ')}. Valid options are: ${SUPPORTED_HARNESSES.join(', ')}`
+    );
   }
 
   return Array.from(new Set(harnesses)) as Harness[];
 }
 
-/**
- * Resolve the harness list for init/update.
- *
- * @throws when explicit input is empty/invalid or when no explicit or saved selection exists
- */
+export function validateHarnesses(harnesses: Harness[]): void {
+  if (harnesses.length === 0) {
+    throw new Error('At least one harness must be specified');
+  }
+  const invalid = harnesses.find(harness => !isSupported(harness));
+  if (invalid !== undefined) {
+    throw new Error(
+      `Invalid harness: ${invalid}. Supported harnesses: ${SUPPORTED_HARNESSES.join(', ')}`
+    );
+  }
+}
+
+/** A persisted harness list, or `undefined` when it is empty or invalid. */
+export function normalizeSavedHarnesses(saved: unknown): Harness[] | undefined {
+  if (!Array.isArray(saved) || saved.length === 0) return undefined;
+  const harnesses = saved.map(entry => String(entry).trim().toLowerCase());
+  return harnesses.every(isSupported) ? Array.from(new Set(harnesses)) : undefined;
+}
+
 export function resolveInitHarnesses(input: ResolveInitHarnessesInput): { harnesses: Harness[] } {
   if (input.explicit !== undefined) {
     const harnesses = parseHarnesses(input.explicit);
@@ -49,10 +58,7 @@ export function resolveInitHarnesses(input: ResolveInitHarnessesInput): { harnes
   }
 
   const saved = normalizeSavedHarnesses(input.saved);
-  if (saved) {
-    validateHarnesses(saved);
-    return { harnesses: saved };
-  }
+  if (saved) return { harnesses: saved };
 
   throw new Error(
     'Missing harness selection. Specify --harnesses <claude,codex,cursor,gemini,copilot,opencode>.'

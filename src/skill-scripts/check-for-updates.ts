@@ -17,5 +17,3 @@ const main = async (): Promise<void> => {
 if (require.main === module) {
   void main();
 }
-
-export { main };

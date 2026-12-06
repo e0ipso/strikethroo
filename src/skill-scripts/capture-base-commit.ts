@@ -1,9 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execGit, readBaseCommit as _readExistingBaseCommit } from './shared/git-utils';
+import { execGit, isCommitSha, isGitRepository, readBaseCommit } from './shared/git-utils';
 import { resolvePlan } from './shared/plan-resolve';
-
-const SHA_RE = /^[0-9a-f]{40}$/i;
+import { emitJsonLine } from './shared/primitives';
 
 type CaptureResult =
   | { kind: 'captured'; baseCommit: string; file: string }
@@ -11,23 +10,17 @@ type CaptureResult =
   | { kind: 'skipped'; reason: 'not-a-git-repository' | 'no-commits' }
   | { kind: 'error'; detail: string };
 
-const emit = (result: CaptureResult, exitCode: number): never => {
-  process.stdout.write(`${JSON.stringify(result)}\n`);
-  process.exit(exitCode);
-};
-
-const _isGitRepo = (): boolean => execGit(['rev-parse', '--is-inside-work-tree']) === 'true';
-
-const _isValidSha = (value: unknown): value is string =>
-  typeof value === 'string' && SHA_RE.test(value);
+function emit(result: CaptureResult, exitCode: number): never {
+  emitJsonLine(result, exitCode);
+}
 
 const main = (startPath: string = process.cwd()): void => {
-  if (!_isGitRepo()) {
+  if (!isGitRepository()) {
     emit({ kind: 'skipped', reason: 'not-a-git-repository' }, 0);
   }
 
   const head = execGit(['rev-parse', 'HEAD']);
-  if (!_isValidSha(head)) {
+  if (!isCommitSha(head)) {
     emit({ kind: 'skipped', reason: 'no-commits' }, 0);
   }
 
@@ -37,11 +30,11 @@ const main = (startPath: string = process.cwd()): void => {
     emit({ kind: 'error', detail: `Plan "${inputId}" not found or invalid` }, 2);
   }
 
-  const { planDir } = resolved!;
+  const { planDir } = resolved;
   const reviewDir = path.join(planDir, 'review');
   const filePath = path.join(reviewDir, 'base-commit.json');
 
-  const existing = _readExistingBaseCommit(filePath);
+  const existing = readBaseCommit(filePath);
   if (existing) {
     emit({ kind: 'already-captured', baseCommit: existing, file: filePath }, 0);
   }
@@ -49,16 +42,14 @@ const main = (startPath: string = process.cwd()): void => {
   fs.mkdirSync(reviewDir, { recursive: true });
   const record = {
     version: 1,
-    baseCommit: head as string,
+    baseCommit: head,
     capturedAt: new Date().toISOString(),
   };
   fs.writeFileSync(filePath, `${JSON.stringify(record)}\n`, 'utf8');
 
-  emit({ kind: 'captured', baseCommit: head as string, file: filePath }, 0);
+  emit({ kind: 'captured', baseCommit: head, file: filePath }, 0);
 };
 
 if (require.main === module) {
   main();
 }
-
-export { main, _isGitRepo, _isValidSha, _readExistingBaseCommit };

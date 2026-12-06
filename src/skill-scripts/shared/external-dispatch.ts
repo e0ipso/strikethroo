@@ -1,7 +1,8 @@
 import * as path from 'path';
 import { spawn } from 'child_process';
-import { SUPPORTED_HARNESSES, type Harness } from '../../types';
+import type { Harness } from '../../types';
 import { executableResolves } from './executable-resolution';
+import { assertCoversHarnesses, errorMessage } from './primitives';
 import {
   buildReviewEnvironment,
   REVIEW_SESSION_POLICIES,
@@ -18,21 +19,12 @@ import {
  * Copilot: https://docs.github.com/en/copilot/reference/copilot-cli-reference
  * OpenCode: https://opencode.ai/docs/cli/
  *
- * Adapters pass model identifiers through verbatim and send task content through
- * stdin so it is neither process-visible argv nor constrained by ARG_MAX.
+ * Content travels on stdin, so it is neither argv-visible nor bounded by ARG_MAX.
  */
 export interface ExternalDispatchRequest {
   harness: Harness;
-  /** Exact local argv elements loaded from the normalized harness configuration. */
   cliArgs?: readonly string[];
-  /**
-   * An exact model identifier, or absent to let the harness CLI use its own
-   * configured default. Absence exists for discovery-driven dispatch, which
-   * knows a harness is reachable and knows nothing about which model ids that
-   * harness still accepts — the same reasoning `harness-availability.ts`
-   * applies to its probes. `execution_routing` never omits it; see
-   * {@link RoutedDispatchRequest}.
-   */
+  /** Absent uses the CLI default: discovery knows a harness is reachable, not its model ids. */
   model?: string;
   reasoningEffort?: string;
   workspace: string;
@@ -42,19 +34,15 @@ export interface ExternalDispatchRequest {
   taskMarkdown: string;
 }
 
-/** Routing always resolves an exact model; discovery-driven review does not. */
 export type RoutedDispatchRequest = ExternalDispatchRequest & { model: string };
 
-/** Review uses CLI defaults and receives a complete prompt rather than a task file. */
 export interface ReviewDispatchRequest {
   harness: Harness;
-  /** The same local harness baseline used for task dispatch and readiness. */
   cliArgs?: readonly string[];
   workspace: string;
   prompt: string;
 }
 
-/** Input shared by task dispatch, review dispatch, and readiness probes. */
 export interface DispatchCommandRequest {
   readonly cliArgs: readonly string[];
   /** Review only: argv placed after the adapter's mode argv and before `cliArgs`. */
@@ -70,18 +58,11 @@ export interface StructuredCommand {
   argv: string[];
   cwd: string;
   stdin: string;
-  /**
-   * The complete child environment. Review commands set it to drop inherited
-   * session variables. Task commands leave it absent, so their children
-   * inherit the parent environment.
-   */
+  /** Set by review commands to drop session variables; absent inherits the parent's. */
   env?: ProcessEnvironment;
 }
 
-/**
- * `launched-success` means only that the external process exited zero. Durable
- * task status and verification evidence remain the task-completion authority.
- */
+/** `launched-success` means only that the process exited zero; task status decides completion. */
 export type ExternalDispatchResult =
   | { kind: 'launched-success'; exitCode: 0; stdout?: string }
   | { kind: 'launched-failure'; exitCode: number; stdout?: string }
@@ -89,7 +70,6 @@ export type ExternalDispatchResult =
   | {
       kind: 'fallback';
       reason:
-        | 'adapter-unavailable'
         | 'executable-unavailable'
         | 'authentication-failed'
         | 'unsupported-reasoning-effort'
@@ -103,11 +83,6 @@ export interface ExternalDispatchDependencies {
     command: StructuredCommand,
     adapter: ExternalHarnessAdapter
   ) => Promise<{ ok: boolean; detail?: string }>;
-  /**
-   * Both the option parameter and the `stdout` result field are optional so a
-   * caller that neither requests nor reads captured output keeps its existing
-   * shape. Do not make either required.
-   */
   launch: (
     command: StructuredCommand,
     options?: { captureStdout?: boolean }
@@ -131,10 +106,7 @@ const taskPrompt = (request: ExternalDispatchRequest): string =>
   `Read and implement this task. Preserve dependency validation, status transitions, ` +
   `evidence reporting, and error-hook handling. Report failures clearly.\n\n${request.taskMarkdown}`;
 
-/**
- * Argv is the mode argv, then any fresh-session argv, then the configured
- * `cliArgs`, then the adapter's own options.
- */
+/** Argv: mode, fresh-session argv, configured `cliArgs`, then the adapter's options. */
 const adapter = (
   executable: string,
   authenticationArgv: readonly string[],
@@ -172,7 +144,7 @@ export const EXTERNAL_HARNESS_ADAPTERS: Readonly<Record<Harness, ExternalHarness
     '-',
   ]),
   cursor: adapter('cursor-agent', ['status'], ['--print'], request => modelArgv(request.model)),
-  // Gemini and Copilot require an empty prompt argument; content travels on stdin.
+  // Gemini and Copilot require an empty prompt argument.
   gemini: adapter('gemini', ['auth', 'status'], ['--prompt', ''], request =>
     modelArgv(request.model)
   ),
@@ -184,76 +156,55 @@ export const EXTERNAL_HARNESS_ADAPTERS: Readonly<Record<Harness, ExternalHarness
   ]),
 };
 
-const adapterKeys = Object.keys(EXTERNAL_HARNESS_ADAPTERS).sort();
-const harnessKeys = [...SUPPORTED_HARNESSES].sort();
-if (adapterKeys.join('\0') !== harnessKeys.join('\0')) {
-  throw new Error('External harness adapter registry does not cover SUPPORTED_HARNESSES exactly.');
-}
-
-const taskCommandRequest = (request: ExternalDispatchRequest): DispatchCommandRequest => ({
-  cliArgs: request.cliArgs ?? [],
-  model: request.model,
-  reasoningEffort: request.reasoningEffort,
-  workspace: request.workspace,
-  prompt: taskPrompt(request),
-});
-
-const reviewCommandRequest = (request: ReviewDispatchRequest): DispatchCommandRequest => ({
-  cliArgs: request.cliArgs ?? [],
-  freshSessionArgv: REVIEW_SESSION_POLICIES[request.harness].freshSessionArgv,
-  workspace: request.workspace,
-  prompt: request.prompt,
-});
+assertCoversHarnesses(EXTERNAL_HARNESS_ADAPTERS, 'External harness adapter');
 
 export const buildExternalCommand = (request: ExternalDispatchRequest): StructuredCommand =>
-  EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand(taskCommandRequest(request));
+  EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand({
+    cliArgs: request.cliArgs ?? [],
+    model: request.model,
+    reasoningEffort: request.reasoningEffort,
+    workspace: request.workspace,
+    prompt: taskPrompt(request),
+  });
 
 /**
- * A reviewer command for a discovered harness: the caller's prompt verbatim on
- * stdin, no model, no reasoning effort. Deliberately does not reach
- * `taskPrompt`, which hard-codes a task file and a `PRE_TASK_EXECUTION.md`
- * instruction that a review must not inherit.
- *
- * The clean-session policy adds its fresh-session argv and an environment
- * without inherited session variables. Callers validate `cliArgs` with
- * `validateReviewCliArgs` first. This builder throws on a rejected argument so
- * that a caller that skips validation cannot launch an unclean review.
+ * The caller's prompt verbatim, no model or effort, and never `taskPrompt` (its
+ * `PRE_TASK_EXECUTION.md` instruction must not reach a review). Throws on a
+ * session-reusing argument, so a caller that skips validation cannot launch.
  */
 export const buildReviewCommand = (request: ReviewDispatchRequest): StructuredCommand => {
   const cleanSession = validateReviewCliArgs(request.harness, request.cliArgs ?? []);
   if (!cleanSession.ok) throw new Error(cleanSession.detail);
   return {
-    ...EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand(reviewCommandRequest(request)),
+    ...EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand({
+      cliArgs: request.cliArgs ?? [],
+      freshSessionArgv: REVIEW_SESSION_POLICIES[request.harness].freshSessionArgv,
+      workspace: request.workspace,
+      prompt: request.prompt,
+    }),
     env: buildReviewEnvironment(),
   };
 };
 
-/** Retain the final 256 KiB of reviewer stdout because the findings document is printed last. */
+/** The tail is kept because the findings document is printed last. */
 export const CAPTURED_STDOUT_LIMIT = 262_144;
 
 /** Compiled authentication deadline. Task and review execution remain unbounded. */
 export const AUTHENTICATION_TIMEOUT_MS = 30_000;
 
-/** Capture tees child stdout to stderr and retains its tail; child stderr is inherited. */
+/** `capture` tees child stdout to stderr and keeps its tail. */
 type OutputMode = 'ignore' | 'inherit' | 'capture';
 
 type ProcessOutcome = { exitCode: number; stdout?: string; timedOut?: true };
 
-/**
- * Settle once on close, error, or the optional authentication deadline. Close
- * waits for stdio. An absent `env` lets the child inherit the parent environment.
- */
+/** Settle once on close, error, or the optional deadline. Absent `stdin` leaves it closed. */
 const runProcess = (
-  executable: string,
-  argv: string[],
-  cwd: string,
-  stdin?: string,
-  outputMode: OutputMode = 'ignore',
-  timeoutMs?: number,
-  env?: ProcessEnvironment
+  command: Omit<StructuredCommand, 'stdin'> & { stdin?: string },
+  outputMode: OutputMode,
+  timeoutMs?: number
 ): Promise<ProcessOutcome> =>
   new Promise((resolve, reject) => {
-    let settled = false;
+    const { executable, argv, cwd, stdin, env } = command;
     const child = spawn(executable, argv, {
       cwd,
       shell: false,
@@ -264,51 +215,39 @@ const runProcess = (
         outputMode === 'ignore' ? 'ignore' : 'inherit',
       ],
     });
-    const timer =
-      timeoutMs === undefined
-        ? undefined
-        : setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            child.kill('SIGKILL');
-            // The exit code `close` would have reported for a killed child
-            // anyway; `timedOut` is what a bounded caller branches on.
-            resolve({ exitCode: 1, timedOut: true });
-          }, timeoutMs);
-    const settle = (outcome: ProcessOutcome): void => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (complete: () => void): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(outcome);
+      complete();
     };
-    const fail = (error: Error): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(error);
-    };
+    const fail = (error: Error): void => finish(() => reject(error));
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        finish(() => resolve({ exitCode: 1, timedOut: true }));
+      }, timeoutMs);
+    }
     let captured = '';
     if (outputMode === 'capture') {
-      // `setEncoding` makes Node decode multibyte sequences across chunk
-      // boundaries, so no hand-rolled Buffer joining is needed here.
       child.stdout!.setEncoding('utf8');
       child.stdout!.once('error', fail);
       child.stdout!.on('data', (chunk: string) => {
         process.stderr.write(chunk);
-        captured += chunk;
-        if (captured.length > CAPTURED_STDOUT_LIMIT) {
-          captured = captured.slice(captured.length - CAPTURED_STDOUT_LIMIT);
-        }
+        captured = (captured + chunk).slice(-CAPTURED_STDOUT_LIMIT);
       });
     }
     child.once('error', fail);
-    // `close` (unlike `exit`) fires only after every stdio stream has closed, so
-    // the captured text is complete by the time this resolves.
+    // `close`, unlike `exit`, waits for stdio, so the capture is complete.
     child.once('close', code => {
-      settle({
-        exitCode: code ?? 1,
-        ...(outputMode === 'capture' ? { stdout: captured } : {}),
-      });
+      finish(() =>
+        resolve({
+          exitCode: code ?? 1,
+          ...(outputMode === 'capture' ? { stdout: captured } : {}),
+        })
+      );
     });
     if (stdin !== undefined) {
       child.stdin!.once('error', fail);
@@ -320,11 +259,7 @@ const runProcess = (
     }
   });
 
-/**
- * Bounded status check. Authentication argv is literal and never receives
- * cli_args. It runs with the command's environment, so a review check does not
- * see the parent's session variables either.
- */
+/** Bounded status check: literal argv, never `cli_args`, in the command's environment. */
 export const authenticateHarness = async (
   commandSpec: StructuredCommand,
   adapter: ExternalHarnessAdapter,
@@ -333,13 +268,14 @@ export const authenticateHarness = async (
   const executable = commandSpec.executable;
   try {
     const result = await runProcess(
-      executable,
-      adapter.authenticationArgv(),
-      commandSpec.cwd,
-      undefined,
+      {
+        executable,
+        argv: adapter.authenticationArgv(),
+        cwd: commandSpec.cwd,
+        env: commandSpec.env,
+      },
       'ignore',
-      timeoutMs,
-      commandSpec.env
+      timeoutMs
     );
     if (result.timedOut === true) {
       return {
@@ -368,25 +304,10 @@ const dependencies: ExternalDispatchDependencies = {
   executableExists: executableResolves,
   authenticate: authenticateHarness,
   launch: (commandSpec, options) =>
-    runProcess(
-      commandSpec.executable,
-      commandSpec.argv,
-      commandSpec.cwd,
-      commandSpec.stdin,
-      options?.captureStdout === true ? 'capture' : 'inherit',
-      undefined,
-      commandSpec.env
-    ),
+    runProcess(commandSpec, options?.captureStdout === true ? 'capture' : 'inherit'),
 };
 
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-/**
- * Shared pre-launch checks and launch. Only pre-launch failures may fall back.
- * `buildCommand` runs only after the adapter, reasoning-effort, and executable
- * checks pass, and its result is the command that is authenticated and launched.
- */
+/** Only pre-launch failures fall back. The built command is the one authenticated and launched. */
 const dispatch = async (
   harness: Harness,
   reasoningEffort: string | undefined,
@@ -397,13 +318,6 @@ const dispatch = async (
 ): Promise<ExternalDispatchResult> => {
   const active = { ...dependencies, ...overrides };
   const adapter = EXTERNAL_HARNESS_ADAPTERS[harness];
-  if (!adapter) {
-    return {
-      kind: 'fallback',
-      reason: 'adapter-unavailable',
-      detail: `No adapter is registered for ${harness}.`,
-    };
-  }
   if (
     reasoningEffort !== undefined &&
     (harness === 'cursor' || harness === 'gemini' || harness === 'copilot')
@@ -445,7 +359,6 @@ const dispatch = async (
   }
 };
 
-/** A zero child exit is not evidence of task completion. */
 export const dispatchExternalTask = async (
   request: ExternalDispatchRequest,
   overrides: Partial<ExternalDispatchDependencies> = {}
@@ -458,12 +371,7 @@ export const dispatchExternalTask = async (
     'task'
   );
 
-/**
- * Reviewer stdout is the findings channel; retain its bounded tail and tee it
- * to stderr. The clean-session policy is checked again here, before the
- * executable check, authentication, and launch, so a direct call cannot bypass
- * it. A rejected argument launches nothing.
- */
+/** Checks the clean-session policy before anything runs, so a direct call cannot bypass it. */
 export const dispatchReview = async (
   request: ReviewDispatchRequest,
   overrides: Partial<ExternalDispatchDependencies> = {}

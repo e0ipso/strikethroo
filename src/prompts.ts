@@ -1,9 +1,4 @@
-/**
- * Interactive Prompts for Conflict Resolution
- *
- * This file handles user interaction when file conflicts are detected,
- * displaying unified diffs and collecting resolution decisions
- */
+/** Conflict prompts: a unified diff and a decision per conflicting file. */
 
 import inquirer from 'inquirer';
 import { createTwoFilesPatch } from 'diff';
@@ -11,17 +6,10 @@ import chalk from 'chalk';
 import { FileConflict, ConflictResolution } from './types';
 import { NO_RECORDED_BASELINE } from './conflict-detector';
 
-/** Whether the destination has no recorded baseline to compare against. */
 function isUntracked(conflict: FileConflict): boolean {
   return conflict.originalHash === NO_RECORDED_BASELINE;
 }
 
-/**
- * Explain why a session that cannot prompt refuses to continue.
- *
- * Names every conflicting path so the user can inspect them, says which ones
- * have no recorded baseline, and names the two ways forward.
- */
 function describeNonInteractiveRefusal(conflicts: FileConflict[]): string {
   const untracked = conflicts.filter(isUntracked);
   const lines = [
@@ -44,32 +32,14 @@ function describeNonInteractiveRefusal(conflicts: FileConflict[]): string {
   return lines.join('\n');
 }
 
-/**
- * Format and colorize a unified diff for display
- * @param diff - Unified diff string from diff library
- * @returns Colorized diff string
- */
-function formatDiff(diff: string): string {
-  const lines = diff.split('\n');
-  return lines
-    .map(line => {
-      if (line.startsWith('+++') || line.startsWith('---')) {
-        return chalk.bold(line);
-      } else if (line.startsWith('+')) {
-        return chalk.green(line);
-      } else if (line.startsWith('-')) {
-        return chalk.red(line);
-      } else if (line.startsWith('@@')) {
-        return chalk.cyan(line);
-      }
-      return line;
-    })
-    .join('\n');
+function colorDiffLine(line: string): string {
+  if (line.startsWith('+++') || line.startsWith('---')) return chalk.bold(line);
+  if (line.startsWith('+')) return chalk.green(line);
+  if (line.startsWith('-')) return chalk.red(line);
+  if (line.startsWith('@@')) return chalk.cyan(line);
+  return line;
 }
 
-/**
- * Generate a colorized unified diff from the local file to the incoming file.
- */
 function generateDiff(relativePath: string, localContent: string, incomingContent: string): string {
   const diff = createTwoFilesPatch(
     `${relativePath} (your version)`,
@@ -80,16 +50,10 @@ function generateDiff(relativePath: string, localContent: string, incomingConten
     '',
     { context: 3 }
   );
-
-  return formatDiff(diff);
+  return diff.split('\n').map(colorDiffLine).join('\n');
 }
 
-/**
- * Show the local changes a refresh replaced in a file it must always update.
- *
- * The diff runs from the local file to the version now on disk, so the
- * removed lines are the changes to re-apply.
- */
+/** The diff runs from the replaced local file, so its removed lines are the changes to re-apply. */
 export function showReplacedLocalChangesDiff(
   relativePath: string,
   localContent: string,
@@ -109,12 +73,7 @@ export function showReplacedLocalChangesDiff(
   console.log('');
 }
 
-/**
- * Prompt user for resolution of a single file conflict
- * @param conflict - FileConflict object to resolve
- * @param remainingCount - Number of conflicts remaining after this one
- * @returns User's resolution choice
- */
+/** @param remainingCount - Conflicts left after this one */
 export async function promptForResolution(
   conflict: FileConflict,
   remainingCount: number
@@ -144,16 +103,11 @@ export async function promptForResolution(
   }
   console.log('');
 
-  // Generate and display unified diff
-  const diff = generateDiff(
-    conflict.relativePath,
-    conflict.userFileContent,
-    conflict.newFileContent
+  console.log(
+    generateDiff(conflict.relativePath, conflict.userFileContent, conflict.newFileContent)
   );
-  console.log(diff);
   console.log('');
 
-  // Build choices based on remaining conflicts
   const choices: { name: string; value: ConflictResolution }[] = [
     {
       name: isUntracked(conflict)
@@ -167,7 +121,6 @@ export async function promptForResolution(
     },
   ];
 
-  // Add batch options if there are more conflicts
   if (remainingCount > 0) {
     choices.push(
       {
@@ -194,16 +147,9 @@ export async function promptForResolution(
 }
 
 /**
- * Process all file conflicts with user prompts
- *
- * Refuses up front when standard input is not a terminal: a prompt that cannot
- * be answered must not be rendered, and the caller treats the thrown error as
- * a failed refresh with nothing written. `--force` and `--ignore` are the
- * non-interactive routes.
- *
- * @param conflicts - Array of FileConflict objects
- * @returns Map of relative paths to resolution decisions
- * @throws Error when conflicts exist and the session cannot prompt
+ * @returns `keep` or `overwrite` by relative path
+ * @throws Error when conflicts exist and stdin is not a TTY, before any prompt
+ *   renders; the caller fails the refresh with nothing written
  */
 export async function promptForConflicts(
   conflicts: FileConflict[]
@@ -213,32 +159,17 @@ export async function promptForConflicts(
   }
 
   const resolutions = new Map<string, ConflictResolution>();
-  let batchResolution: ConflictResolution | null = null;
+  let batchResolution: ConflictResolution | undefined;
 
-  for (let i = 0; i < conflicts.length; i++) {
-    const conflict = conflicts[i];
-    if (!conflict) continue; // TypeScript safety check
-
-    const remainingCount = conflicts.length - i - 1;
-
-    // If batch resolution was set, apply it
-    if (batchResolution) {
-      const resolution = batchResolution === 'keep-all' ? 'keep' : 'overwrite';
-      resolutions.set(conflict.relativePath, resolution);
-      continue;
+  for (const [index, conflict] of conflicts.entries()) {
+    const answer =
+      batchResolution ?? (await promptForResolution(conflict, conflicts.length - index - 1));
+    if (answer === 'keep-all') {
+      batchResolution = 'keep';
+    } else if (answer === 'overwrite-all') {
+      batchResolution = 'overwrite';
     }
-
-    // Prompt user for this conflict
-    const resolution = await promptForResolution(conflict, remainingCount);
-
-    // Handle batch resolutions
-    if (resolution === 'keep-all' || resolution === 'overwrite-all') {
-      batchResolution = resolution;
-      const individualResolution = resolution === 'keep-all' ? 'keep' : 'overwrite';
-      resolutions.set(conflict.relativePath, individualResolution);
-    } else {
-      resolutions.set(conflict.relativePath, resolution);
-    }
+    resolutions.set(conflict.relativePath, batchResolution ?? answer);
   }
 
   return resolutions;

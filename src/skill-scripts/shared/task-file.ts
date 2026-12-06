@@ -1,37 +1,27 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { readYamlFrontmatter } from './task-frontmatter';
-
 import { parseInteger, rewriteFrontmatter } from './frontmatter';
+import { readTextOrNull } from './primitives';
+import { readYamlFrontmatter } from './task-frontmatter';
 
 export const findTaskFile = (planDir: string, taskId: string | number): string | null => {
   const taskDir = path.join(planDir, 'tasks');
-  if (!fs.existsSync(taskDir)) return null;
-
   const idStr = String(taskId);
   const variations = [idStr, idStr.padStart(2, '0'), idStr.replace(/^0+/, '') || '0'];
-  const uniqueVariations = [...new Set(variations)];
-
+  let files: string[];
   try {
-    const files = fs.readdirSync(taskDir);
-    return (
-      uniqueVariations.reduce<string | null>((acc, v) => {
-        if (acc) return acc;
-        const match = files.find(f => f.startsWith(`${v}--`) && f.endsWith('.md'));
-        return match ? path.join(taskDir, match) : null;
-      }, null) ?? null
-    );
-  } catch (_err) {
+    files = fs.readdirSync(taskDir);
+  } catch {
     return null;
   }
+  for (const v of variations) {
+    const match = files.find(f => f.startsWith(`${v}--`) && f.endsWith('.md'));
+    if (match) return path.join(taskDir, match);
+  }
+  return null;
 };
 
-/**
- * Statuses the readiness reader accepts. The first four are the task
- * template's; `failed` is written by `st-execute-task` after an unsuccessful
- * run, and its step 4 re-executes such a task. `src/validation/strict-pass.ts`
- * uses the same list.
- */
+/** The template's four statuses, plus `failed`, which `st-execute-task` writes and re-executes. */
 export const TASK_STATUSES = [
   'pending',
   'in-progress',
@@ -53,14 +43,9 @@ export type TaskMetadataResult =
 const MAX_VALUE_PREVIEW = 80;
 
 /**
- * JSON preview of an offending value, bounded so a reason stays one line.
- * Never throws.
- *
- * Writing stops once the preview is full, so shared YAML aliases cannot make
- * the work exponential: `&a1 [*a0, *a0]` doubled 32 times is a few hundred
- * bytes of YAML and billions of nodes. A value already on its own ancestor
- * path (`&d [*d]`) prints as `"[Circular]"`; a shared alias that is not a
- * cycle (`[&a {x: 1}, *a]`) prints both copies.
+ * Bounded one-line JSON preview of an offending value. Never throws. Writing
+ * stops once full, so YAML alias fan-out (billions of nodes from a few hundred
+ * bytes) stays cheap; a cycle prints `"[Circular]"`.
  */
 export const describeValue = (value: unknown): string => {
   let text = '';
@@ -108,16 +93,12 @@ export const describeValue = (value: unknown): string => {
 const isTaskStatus = (value: unknown): value is TaskStatus =>
   typeof value === 'string' && (TASK_STATUSES as readonly string[]).includes(value);
 
-/** IDs have the same integer semantics in allocation, dependency validation, and execution. */
 const toTaskId = (value: unknown): number | null => {
   const id = parseInteger(value);
   return id !== undefined && id >= 0 ? id : null;
 };
 
-/**
- * Absent, or a bare `dependencies:` key (YAML null), means no dependencies, as
- * `validate` accepts it; anything but a list of task ids is `null`.
- */
+/** Absent or YAML null means none, as `validate` accepts; anything but a list of ids is `null`. */
 const readDependencies = (value: unknown): readonly number[] | null => {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) return null;
@@ -130,13 +111,7 @@ const readDependencies = (value: unknown): readonly number[] | null => {
   return ids;
 };
 
-/**
- * Reads the status and dependencies a readiness check needs from a task
- * document. The frontmatter is parsed as YAML data only through
- * `readYamlFrontmatter`, then both fields are checked for shape, so a document
- * this reader did not understand is a rejection, never a task with no
- * dependencies or a non-blocking status. Never throws.
- */
+/** A document this reader does not understand is a rejection, never a task with no dependencies. */
 export const readTaskMetadata = (markdown: string): TaskMetadataResult => {
   const frontmatter = readYamlFrontmatter(markdown);
   if (frontmatter.kind === 'none') {
@@ -165,17 +140,13 @@ export const readTaskMetadata = (markdown: string): TaskMetadataResult => {
   return { kind: 'metadata', metadata: { status, dependencies: ids } };
 };
 
-/**
- * Changes only the root-level status line in a task's leading frontmatter.
- * The raw replacement preserves every other byte, including nested mappings.
- */
+/** Changes only the root-level status line; every other byte is preserved. */
 export const rewriteTaskStatus = (taskMarkdown: string, status: string): string =>
   rewriteFrontmatter(taskMarkdown, frontmatter => {
     const statusLines = frontmatter.match(/^status:[^\r\n]*/gm) ?? [];
     if (statusLines.length === 0) throw new Error('missing root status');
     if (statusLines.length > 1) throw new Error('duplicate root status');
-    const statusLine = statusLines[0];
-    if (statusLine === undefined) throw new Error('missing root status');
+    const statusLine = statusLines[0]!;
 
     const replacement = statusLine.replace(
       /^status:([ \t]*)(?:["'][^\r\n]*?["']|[^\r\n]*?)([ \t]*(?:#.*)?)$/,
@@ -190,21 +161,13 @@ export interface TaskReadinessIssue {
   detail: string;
 }
 
-const readDocument = (file: string): string | null => {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch (_err) {
-    return null;
-  }
-};
-
 export interface TaskReadiness {
   taskFile: string | null;
   dependencies: { taskId: number; status: TaskStatus | null }[];
   issues: TaskReadinessIssue[];
 }
 
-/** Inspect readiness once, so the verdict and dependency report use the same observations. */
+/** One inspection, so the verdict and the dependency report agree. */
 export const inspectTaskReadiness = (planDir: string, taskId: string | number): TaskReadiness => {
   const idLabel = String(taskId);
   const issue = (kind: TaskReadinessIssue['kind'], detail: string): TaskReadinessIssue => ({
@@ -221,7 +184,7 @@ export const inspectTaskReadiness = (planDir: string, taskId: string | number): 
     issues: [issue(kind, detail)],
   });
   if (!taskFile) return rejected('missing', 'task file not found');
-  const taskContent = readDocument(taskFile);
+  const taskContent = readTextOrNull(taskFile);
   if (taskContent === null) return rejected('invalid-metadata', 'task file could not be read');
   const task = readTaskMetadata(taskContent);
   if (task.kind === 'rejected') return rejected('invalid-metadata', task.reason);
@@ -239,7 +202,7 @@ export const inspectTaskReadiness = (planDir: string, taskId: string | number): 
       issues.push(issue('unresolved-dependency', `dependency ${depId} not found`));
       continue;
     }
-    const depContent = readDocument(depFile);
+    const depContent = readTextOrNull(depFile);
     if (depContent === null) {
       issues.push(issue('unresolved-dependency', `dependency ${depId} could not be read`));
       continue;

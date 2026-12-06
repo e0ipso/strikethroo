@@ -17,11 +17,11 @@ import { execFileSync, spawnSync } from 'child_process';
 import { findStrikethrooRoot } from '../skill-scripts/shared/root';
 import { getAllPlans, computeNextPlanId } from '../skill-scripts/shared/plan-scan';
 import { computeNextTaskId } from '../skill-scripts/shared/task-scan';
-import { hasExecutionBlueprint } from '../skill-scripts/shared/blueprint-detection';
+import { hasExecutionBlueprint } from '../skill-scripts/shared/blueprint-parse';
 import { parseBlueprintPhases, type BlueprintPhase } from '../skill-scripts/shared/blueprint-parse';
 import { parseComplexityScore } from '../skill-scripts/shared/complexity-score';
-import { countTaskFiles } from '../skill-scripts/shared/task-count';
-import { validateTaskComplexityScores } from '../skill-scripts/shared/task-complexity';
+import { countTaskFiles } from '../skill-scripts/shared/task-scan';
+import { validateTaskComplexityScores } from '../skill-scripts/shared/task-scan';
 import { toTerminalText } from '../skill-scripts/shared/terminal-text';
 import {
   collectTaskReadinessIssues,

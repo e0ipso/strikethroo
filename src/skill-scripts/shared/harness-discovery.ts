@@ -7,16 +7,6 @@ import {
 import { loadHarnessConfiguration } from './harness-configuration';
 import { resolveCliArgs } from './cli-args-models';
 
-/**
- * Harness discovery: "which harnesses are installed and responsive right
- * now", independent of whether the workspace has `execution_routing`
- * configured. Reuses the availability cache/probe/TTL machinery in
- * `harness-availability.ts` — this module adds no caching of its own.
- *
- * Shaped so `execution_routing` could consume it later, but deliberately not
- * wired to it here; that reconciliation is tracked separately (strikethroo#67).
- */
-
 export interface DiscoverHarnessesRequest {
   strikethrooRoot: string;
   workspace: string;
@@ -24,40 +14,32 @@ export interface DiscoverHarnessesRequest {
 }
 
 export interface HarnessDiscoveryResult {
-  /** Every supported harness with its resolved availability outcome. */
   outcomes: HarnessAvailabilityOutcome[];
-  /**
-   * Reviewer candidates in preference order: ready alternatives in
-   * `SUPPORTED_HARNESSES` order, then the current harness when it is ready too.
-   */
+  /** Ready alternatives in `SUPPORTED_HARNESSES` order, then the current harness if ready. */
   reviewerCandidates: Harness[];
-  /**
-   * Exact invocation that made each reviewer candidate ready, with the model
-   * names in its `cli_args` replaced by the ids the probe mapped.
-   */
-  reviewerInvocations?: Partial<
-    Record<
-      Harness,
-      {
-        cliArgs: readonly string[];
-      }
-    >
-  >;
-  /** Invalid local configuration prevents external discovery from proceeding. */
+  /** Each candidate's `cli_args` with model names replaced by the ids the probe mapped. */
+  reviewerInvocations?: Partial<Record<Harness, { cliArgs: readonly string[] }>>;
   configurationErrors?: readonly string[];
 }
 
+const unavailable = (
+  harness: Harness,
+  now: number,
+  reason: string
+): HarnessAvailabilityOutcome => ({
+  harness,
+  available: false,
+  observedAt: now,
+  expiresAt: now,
+  reason,
+  source: 'probe',
+});
+
 /**
- * Enumerate every supported harness's review readiness and derive the
- * reviewer candidates. Ready alternatives to the current harness keep their
- * stable order and come first. The current harness comes last when it is ready.
- * Preferring another harness is a best-effort diversity measure: a CLI name
- * does not establish a different provider or model. The independence boundary
- * is the clean session that every review launch must use. Every harness, the
- * current one included, is probed as a separate CLI process with
- * `purpose: 'review'`, so the native bypass never authorizes a review. Never
- * throws: a probe failure yields `available: false` for that harness, so an
- * empty candidate set is a normal result.
+ * Review readiness of every harness. Another harness is preferred only for
+ * diversity; independence comes from the clean session. Every harness, the
+ * current one included, is probed with `purpose: 'review'`, so the native
+ * bypass never authorizes a review. Never throws.
  */
 export const discoverHarnesses = async (
   request: DiscoverHarnessesRequest,
@@ -67,14 +49,9 @@ export const discoverHarnesses = async (
   if (configuration.kind === 'invalid') {
     const now = (overrides.now ?? Date.now)();
     return {
-      outcomes: SUPPORTED_HARNESSES.map(harness => ({
-        harness,
-        available: false,
-        observedAt: now,
-        expiresAt: now,
-        reason: 'Harness configuration is invalid.',
-        source: 'probe' as const,
-      })),
+      outcomes: SUPPORTED_HARNESSES.map(harness =>
+        unavailable(harness, now, 'Harness configuration is invalid.')
+      ),
       reviewerCandidates: [],
       configurationErrors: configuration.errors,
     };
@@ -96,8 +73,7 @@ export const discoverHarnesses = async (
           overrides
         );
         if (!outcome.available) return outcome;
-        // A reviewer runs with the model its cli_args select, so a name that
-        // cannot be mapped makes the harness unavailable for review.
+        // A reviewer runs with the model its cli_args select, so an unmapped name disqualifies it.
         const cliArgs = resolveCliArgs(
           harness,
           configuration.config[harness].cliArgs,
@@ -109,15 +85,9 @@ export const discoverHarnesses = async (
         resolvedCliArgs.set(harness, cliArgs.cliArgs);
         return outcome;
       } catch (error) {
-        const now = Date.now();
-        return {
-          harness,
-          available: false,
-          observedAt: now,
-          expiresAt: now,
-          reason: error instanceof Error ? error.message : 'Harness availability check failed.',
-          source: 'probe' as const,
-        };
+        const reason =
+          error instanceof Error ? error.message : 'Harness availability check failed.';
+        return unavailable(harness, Date.now(), reason);
       }
     })
   );

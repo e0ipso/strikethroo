@@ -1,26 +1,13 @@
-/**
- * Plans Board (Kanban) view (Plan 86, Task 004).
- *
- * Ports the design's `PlansKanbanView` four-column board onto the vendored
- * `board`/`col`/`bcard` classes and the Task 001 `groupByState` grouping.
- * Columns: Drafted / Tasks ready / Doing / Done, each with a StatusPill header,
- * count, hint line, and per-card mini progress bar; drafted cards carry a
- * Review action. A local "Show done" Tickbox toggles the Done column (no
- * persistence, no API change). The sub-bar hint is rewritten to strikethroo
- * archive guidance (the design's `plan archive <id>` command is gone). View
- * switching / Chrome belong to the Task 006 route container.
- */
-
 import { useState } from 'react';
-import { Button, StatusPill, Tickbox } from '../components/primitives';
+import { StatusPill, Tickbox } from '../components/primitives';
 import { useNavigate } from '../router';
 import { cn } from '../vendor/utils/cn';
-import { groupByState, progressPct, planMdPath, type PlanView } from './derive';
-import type { StatusKind } from '../components/primitives';
+import { groupByState, progressPct, type PlanView } from './derive';
+import { PlanCardAction, type PlanActionHandlers } from './modals';
+import type { PlanState } from '../data/api';
 
-/** Static column config in board order. `toggle` marks the optional Done column. */
 const COLUMNS: ReadonlyArray<{
-  state: keyof ReturnType<typeof groupByState>;
+  state: PlanState;
   title: string;
   hint: string;
   toggle?: boolean;
@@ -31,7 +18,6 @@ const COLUMNS: ReadonlyArray<{
   { state: 'done', title: 'Done', hint: 'all tasks complete', toggle: true },
 ];
 
-/** Resolves a board card's mini-bar color for its state. */
 const barColor = (state: PlanView['state']): string =>
   state === 'done'
     ? 'var(--color-done)'
@@ -39,16 +25,10 @@ const barColor = (state: PlanView['state']): string =>
       ? 'var(--color-doing)'
       : 'var(--color-ink-3)';
 
-export interface PlansKanbanViewProps {
-  plans: PlanView[];
-  /** Opens the Review command-hint modal; omitted on a read-only server. */
-  openReview?: (path: string) => void;
-  /** Opens the archive-confirmation modal; omitted on a read-only server. */
-  openArchive?: (name: string, id: number, title: string) => void;
-}
-
-/** The Board (Kanban) view of the active plans. */
-export function PlansKanbanView({ plans, openReview, openArchive }: PlansKanbanViewProps) {
+export function PlansKanbanView({
+  plans,
+  ...handlers
+}: PlanActionHandlers & { plans: PlanView[] }) {
   const navigate = useNavigate();
   const [showDone, setShowDone] = useState(false);
 
@@ -90,7 +70,7 @@ export function PlansKanbanView({ plans, openReview, openArchive }: PlansKanbanV
             >
               <div className="flex items-center justify-between border-b border-border-soft px-3 pt-3 pb-2.5">
                 <div className="flex items-center gap-2">
-                  <StatusPill kind={col.state as StatusKind} label={col.title} />
+                  <StatusPill kind={col.state} label={col.title} />
                 </div>
                 <span className="font-mono text-sm text-ink-3">{items.length}</span>
               </div>
@@ -131,34 +111,12 @@ export function PlansKanbanView({ plans, openReview, openArchive }: PlansKanbanV
                         </span>
                       </div>
                     )}
-                    {p.state === 'drafted' && openReview && (
-                      <div className="mt-2.5">
-                        <span
-                          onClick={e => {
-                            e.stopPropagation();
-                            openReview(planMdPath(p));
-                          }}
-                        >
-                          <Button kind="outline" size="sm" icon="review">
-                            Review
-                          </Button>
-                        </span>
-                      </div>
-                    )}
-                    {p.state === 'done' && openArchive && (
-                      <div className="mt-2.5">
-                        <span
-                          onClick={e => {
-                            e.stopPropagation();
-                            openArchive(p.name, p.id, p.title);
-                          }}
-                        >
-                          <Button kind="outline" size="sm" icon="archive">
-                            Archive
-                          </Button>
-                        </span>
-                      </div>
-                    )}
+                    <PlanCardAction
+                      plan={p}
+                      reviewLabel="Review"
+                      className="mt-2.5"
+                      {...handlers}
+                    />
                   </div>
                 ))}
                 {items.length === 0 && (

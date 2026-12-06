@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { extractPlanId, idFromName, nextIdAfter } from './frontmatter';
+import { extractPlanId, idFromName, markdownFileIds, nextIdAfter } from './frontmatter';
+import { readTextOrNull } from './primitives';
 import { splitFrontmatter } from './task-frontmatter';
 
 export interface PlanEntry {
@@ -11,8 +12,6 @@ export interface PlanEntry {
   name: string;
 }
 
-const PLAN_EXTENSIONS = ['.md'];
-
 /** Discovery can recover a named plan; validation still rejects its malformed metadata. */
 export const discoverPlanId = (content: string, file: string): number | null => {
   const id = extractPlanId(content, file);
@@ -22,28 +21,25 @@ export const discoverPlanId = (content: string, file: string): number | null => 
   return idFromName(path.basename(path.dirname(file))) ?? idFromName(name);
 };
 
-const scanPlanDir = (planDirPath: string, dirName: string, isArchive: boolean): PlanEntry[] => {
-  let entries: fs.Dirent[];
+const entriesOf = (dir: string): fs.Dirent[] => {
   try {
-    entries = fs.readdirSync(planDirPath, { withFileTypes: true });
-  } catch (_err) {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
     return [];
   }
+};
 
-  return entries
-    .filter(e => e.isFile() && PLAN_EXTENSIONS.some(ext => e.name.endsWith(ext)))
+const scanPlanDir = (planDirPath: string, dirName: string, isArchive: boolean): PlanEntry[] =>
+  entriesOf(planDirPath)
+    .filter(e => e.isFile() && e.name.endsWith('.md'))
     .flatMap(e => {
       const filePath = path.join(planDirPath, e.name);
-      try {
-        const content = fs.readFileSync(filePath, 'utf8');
-        const id = discoverPlanId(content, filePath);
-        if (id === null) return [];
-        return [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
-      } catch (_err) {
-        return [];
-      }
+      const content = readTextOrNull(filePath);
+      const id = content === null ? null : discoverPlanId(content, filePath);
+      return id === null
+        ? []
+        : [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
     });
-};
 
 export const getAllPlans = (taskManagerRoot: string): PlanEntry[] => {
   const sources = [
@@ -51,18 +47,11 @@ export const getAllPlans = (taskManagerRoot: string): PlanEntry[] => {
     { dir: path.join(taskManagerRoot, 'archive'), isArchive: true },
   ];
 
-  return sources.flatMap(({ dir, isArchive }) => {
-    if (!fs.existsSync(dir)) return [];
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch (_err) {
-      return [];
-    }
-    return entries
+  return sources.flatMap(({ dir, isArchive }) =>
+    entriesOf(dir)
       .filter(e => e.isDirectory())
-      .flatMap(e => scanPlanDir(path.join(dir, e.name), e.name, isArchive));
-  });
+      .flatMap(e => scanPlanDir(path.join(dir, e.name), e.name, isArchive))
+  );
 };
 
 export const computeNextPlanId = (taskManagerRoot: string): number => {
@@ -74,15 +63,7 @@ export const computeNextPlanId = (taskManagerRoot: string): number => {
       if (!entry.isDirectory()) continue;
       const id = idFromName(entry.name);
       if (id !== null) ids.push(id);
-      const planDir = path.join(dir, entry.name);
-      for (const file of fs.readdirSync(planDir, { withFileTypes: true })) {
-        if (!file.isFile() || !file.name.endsWith('.md')) continue;
-        const filePath = path.join(planDir, file.name);
-        const metadataId = extractPlanId(fs.readFileSync(filePath, 'utf8'), filePath);
-        const nameId = idFromName(file.name);
-        if (metadataId !== null) ids.push(metadataId);
-        if (nameId !== null) ids.push(nameId);
-      }
+      ids.push(...markdownFileIds(path.join(dir, entry.name)));
     }
   }
   return nextIdAfter(ids);

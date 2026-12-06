@@ -1,9 +1,9 @@
 /**
- * Unit tests for task navigation helpers (`src/web/plans/taskNav.ts`).
+ * Unit tests for task navigation helpers (`src/web/plans/tasks.ts`).
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { taskNavProps } from '../taskNav';
+import { taskNavProps } from '../tasks';
 
 const mockNavigate = vi.fn();
 

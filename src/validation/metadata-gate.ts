@@ -1,16 +1,6 @@
 /**
- * Metadata gate: workspace-shape checks derived from `<root>/.init-metadata.json`.
- *
- * Four findings come out of this file — an unreadable or unparsable metadata
- * file, an absent `files` map, a `workspaceSchemaVersion` other than the current
- * constant, and any path recorded in `files` that is no longer on disk and is
- * not optional by absence.
- *
- * Hash drift is deliberately NOT reported. `src/conflict-detector.ts` documents
- * that a hash mismatch is how the tool detects *user modification* — a
- * first-class, protected state that the whole hash-tracking mechanism exists to
- * preserve. Reporting it would fire on every customized or profiled workspace.
- * Only deletions are reported.
+ * Checks `.init-metadata.json` and reports deleted tracked files. Hash drift is
+ * not a finding: it is how user customization is detected.
  */
 
 import * as fs from 'fs';
@@ -20,46 +10,26 @@ import { Finding } from './types';
 
 const METADATA_FILENAME = '.init-metadata.json';
 
-/**
- * Tracked paths that are optional by absence: deleting one is the
- * supported way to turn its feature off — the review gate skips cleanly, XSD
- * certification reports `validator-absent`, and the update notice falls back to
- * the bundled default. Absence is a valid state, so none of them is a deletion.
- * Encoded here because nothing machine-readable ships the contract.
- */
+/** Deleting one turns its feature off, so absence is not a finding. */
 const OPTIONAL_BY_ABSENCE = new Set([
   'config/hooks/CODE_REVIEW.md',
   'config/schemas/self-review-v2.xsd',
   'config/templates/UPDATE_NOTICE_TEMPLATE.md',
 ]);
 
-/** Shape actually observed on disk — every field is untrusted. */
-type RawMetadata = Record<string, unknown>;
-
-/**
- * Reads and parses `<root>/.init-metadata.json`.
- *
- * Returns `null` when the file is missing, unreadable, unparsable, or not a
- * JSON object. Never throws: an unreadable metadata file is a finding, not a
- * crash.
- */
-const readMetadata = (root: string): RawMetadata | null => {
+/** `null` when unreadable or not a JSON object. Every field is untrusted. */
+const readMetadata = (root: string): Record<string, unknown> | null => {
   try {
     const parsed: unknown = JSON.parse(
       fs.readFileSync(path.join(root, METADATA_FILENAME), 'utf-8')
     );
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
-    return parsed as RawMetadata;
+    return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
 };
 
-/**
- * Runs the metadata gate against an already-resolved absolute workspace root.
- *
- * Pure: reads only, never writes, never exits.
- */
 export function metadataGate(root: string): Finding[] {
   const findings: Finding[] = [];
   const metadata = readMetadata(root);
@@ -90,11 +60,10 @@ export function metadataGate(root: string): Finding[] {
       path: METADATA_FILENAME,
       message: `${METADATA_FILENAME} has no \`files\` map, so tracked-file deletions cannot be detected. Re-run \`npx strikethroo init\` to record it.`,
     });
-    // Short-circuit: without a map there is nothing to scan for deletions.
     return findings;
   }
 
-  for (const relativePath of Object.keys(files as Record<string, unknown>)) {
+  for (const relativePath of Object.keys(files)) {
     // `files` keys come from `path.relative`, so they carry the host separator.
     if (OPTIONAL_BY_ABSENCE.has(relativePath.split(path.sep).join('/'))) continue;
     if (!fs.existsSync(path.join(root, relativePath))) {

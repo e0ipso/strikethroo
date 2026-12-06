@@ -1,43 +1,12 @@
 /**
- * Core HTTP server for `npx strikethroo serve`.
+ * HTTP server for `strikethroo serve`: the SPA, a JSON API read fresh per
+ * request, the archive and config-write mutations, and the self-review launch.
  *
- * Composes three concerns over the workspace model (`workspace-model.ts`):
- *   - static hosting of the prebuilt SPA, with directory-traversal protection
- *     and an `index.html` fallback so client-side routing resolves;
- *   - a read-only JSON API (`/api/plans`, `/api/plans/:id`, `/api/config`,
- *     `/api/capabilities`) read fresh per request so responses reflect current
- *     disk state;
- *   - `POST /api/plans/:id/archive`, the one sanctioned workspace mutation:
- *     it moves a `done` plan's directory from `plans/` to `archive/`;
- *   - the non-read endpoint `POST /api/self-review`, which launches the
- *     external self-review binary for a validated in-workspace plan path;
- *   - platform-aware browser auto-open on startup.
- *
- * The server binds loopback unless the caller passes another IP address in
- * `host`; `publicUrls` names extra origins a reverse proxy serves it on. Every
- * request — static, API, and the `apiHandlers` extension point — passes through
- * {@link guardRequest} (Host authority, request-target parsing) and a single
- * exception boundary before any route runs. Routes are matched by path first
- * and method second, so a wrong method answers `405` and a mutation path never
- * reaches a read handler. Body-bearing mutations require `application/json`.
- *
- * Mutations are additionally gated on a per-start capability: a random token
- * minted in {@link startServer}, handed out only by `GET /api/session` to a
- * same-origin request, and required in {@link CAPABILITY_HEADER}. Together with
- * the Origin/fetch-metadata check this closes CSRF and DNS-rebinding paths from
- * a browser. It is a browser/request safeguard only: it does not isolate the
- * server from another local process that can already read the user's files
- * (and so the token). No cookies, no accounts, no CORS — the token lives in
- * the page's memory and is never persisted, logged, or placed in a URL.
- *
- * With `readOnly`, every mutation route and the session bootstrap answer
- * {@link READ_ONLY} before any other check, so no token is issued and a
- * presented one is never consulted.
- *
- * The SSE change stream (`GET /api/events`) is added by a separate module that
- * hooks into the `apiHandlers` extension point below, so this module stays free
- * of file-watching concerns. Node built-ins only — no runtime dependency, no
- * Vite/React/Tailwind imports.
+ * Mutations need a per-start capability token, handed out only by
+ * `GET /api/session` to a same-origin request. With the Origin and
+ * fetch-metadata check it stops CSRF and DNS rebinding from a browser, not a
+ * local process that can read the user's files. No cookies and no CORS; the
+ * token is never persisted, logged, or put in a URL.
  */
 
 import * as http from 'http';
@@ -49,90 +18,48 @@ import { spawn } from 'child_process';
 import { URL } from 'url';
 import { getPlanSummaries, getPlanDetail, getConfig } from './workspace-model';
 import { EventsHub } from './events';
+import { sendJson } from './json-response';
+import { isFile } from './root';
 import {
   isSelfReviewAvailable,
   launchSelfReview,
   createLaunchRegistry,
   LaunchDeps,
 } from './self-review';
-import { archivePlan } from './archive';
-import { writeConfigFile } from './config-write';
+import { archivePlan, ArchiveResult } from './archive';
+import { writeConfigFile, ConfigWriteResult } from './config-write';
 
-/** Options for {@link startServer}. */
 export interface ServeOptions {
-  /** Absolute path of the `.ai/strikethroo` workspace directory to serve. */
+  /** Absolute `.ai/strikethroo` directory. */
   root: string;
-  /** Port to bind. `0` selects an ephemeral free port (used by tests). */
+  /** `0` picks an ephemeral port. */
   port: number;
-  /** When `false`, do not open the browser on startup. */
   open: boolean;
-  /** Absolute path of the prebuilt SPA assets directory. */
   assetsDir: string;
-  /**
-   * Optional extra API route handlers, tried before the built-in read endpoints
-   * and the built-in SSE stream. A handler returns `true` once it has taken
-   * ownership of the response, `false` to fall through.
-   */
-  apiHandlers?: ApiHandler[];
-  /**
-   * Debounce quiet window (ms) for the change watcher. Defaults to the watcher
-   * module's default; exposed mainly so tests can tighten it.
-   */
   debounceMs?: number;
-  /**
-   * IP address to bind. Defaults to `127.0.0.1`, falling back to `::1` when the
-   * platform has no IPv4 loopback. A non-loopback address exposes the viewer to
-   * every peer that can reach it; see {@link ServeHandle.exposed}.
-   */
+  /** IP to bind; default `127.0.0.1`, else `::1` when IPv4 loopback is missing. */
   host?: string;
-  /** When `true`, refuse every mutation route and issue no capability. */
   readOnly?: boolean;
-  /**
-   * Origins a reverse proxy serves the viewer on (see {@link parsePublicUrls}).
-   * Each adds its authority to the allowed `Host` set and itself to the allowed
-   * `Origin` set. Bind address and port are unaffected.
-   */
+  /** Reverse-proxy origins; see {@link parsePublicUrls}. */
   publicUrls?: string[];
-  /**
-   * Seams for the self-review launcher (availability probe and spawn).
-   * Test-only: lets a suite prove a rejected request launched nothing.
-   */
+  /** Test seams so a suite can prove a rejected request launched nothing. */
   selfReviewDeps?: LaunchDeps;
 }
 
-/** A pluggable `/api/*` handler. Returns `true` if it handled the request. */
-export type ApiHandler = (
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  ctx: { root: string; pathname: string }
-) => boolean;
-
-/** Result of a successful {@link startServer} call. */
 export interface ServeHandle {
   url: string;
   server: http.Server;
   port: number;
-  /**
-   * True when the bound address is not loopback. The capability guards against
-   * other web origins, not network peers: any peer that reaches the port can
-   * bootstrap it, so the caller must warn.
-   */
+  /** Bound to a non-loopback address: any peer can bootstrap the capability, so warn. */
   exposed: boolean;
-  /** URLs a browser can use, one per accepted IP authority. */
+  /** One URL per accepted IP authority. */
   reachableUrls: string[];
-  /** The SSE change-stream hub backing `GET /api/events`. */
   events: EventsHub;
-  /** True when mutation routes are disabled. */
   readOnly: boolean;
-  /**
-   * This instance's mutation capability. Test-only: production callers (the
-   * CLI) must never print, log, or persist it; the SPA obtains it from
-   * `GET /api/session`.
-   */
+  /** Test-only. Production callers never print, log, or persist it. */
   capability?: string;
 }
 
-/** Request header carrying the mutation capability. */
 export const CAPABILITY_HEADER = 'X-Strikethroo-Capability';
 
 const MIME_TYPES: Record<string, string> = {
@@ -160,13 +87,7 @@ const MIME_TYPES: Record<string, string> = {
 const mimeFor = (filePath: string): string =>
   MIME_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
 
-/**
- * Derives the hosting project's identity from the workspace root. `root` is the
- * `.ai/strikethroo` directory (`<project>/.ai/strikethroo`), so the project is
- * two levels up; its basename is the display name and its absolute path is the
- * tooltip. Falls back to the root itself for a non-standard layout (e.g. a test
- * fixture that is not nested under `.ai/strikethroo`).
- */
+/** The project two levels above `<project>/.ai/strikethroo`, else `root` itself (bare fixtures). */
 const deriveProject = (root: string): { name: string; path: string } => {
   const parent = path.dirname(root);
   const grandparent = path.dirname(parent);
@@ -175,33 +96,10 @@ const deriveProject = (root: string): { name: string; path: string } => {
   return { name: path.basename(projectPath), path: projectPath };
 };
 
-/**
- * Resolves the default prebuilt SPA assets directory relative to the installed
- * package. The compiled server lives at `<pkg>/dist/serve/server.js`, so the
- * package root is two levels up and the Plan 82 Vite output is `<pkg>/dist-web`.
- * Plan 94 finalizes the shipped asset path; this is the local-dev default.
- */
+/** The compiled server is `<pkg>/dist/serve/server.js`; the SPA is `<pkg>/dist-web`. */
 export const defaultAssetsDir = (): string => path.resolve(__dirname, '..', '..', 'dist-web');
 
-const sendJson = (
-  res: http.ServerResponse,
-  status: number,
-  body: unknown,
-  headers: Record<string, string> = {}
-): void => {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(payload),
-    ...headers,
-  });
-  res.end(payload);
-};
-
-/**
- * Sends an error response if one can still be sent. Once headers are out the
- * only honest option is to drop the connection, never a half-written body.
- */
+/** Once headers are out, drop the connection rather than send a half-written body. */
 const sendError = (res: http.ServerResponse, status: number, body: unknown): void => {
   if (res.headersSent) {
     res.destroy();
@@ -210,29 +108,16 @@ const sendError = (res: http.ServerResponse, status: number, body: unknown): voi
   sendJson(res, status, body);
 };
 
-// ---------------------------------------------------------------------------
-// Request guard
-// ---------------------------------------------------------------------------
-
-/** What the request handler knows about the running server; fixed after `listen`. */
-export interface GuardContext {
-  /** Lower-case `host[:port]` authorities this server answers for. */
+interface GuardContext {
+  /** Lower-case `host[:port]`. */
   allowedHosts: ReadonlySet<string>;
-  /** Lower-case `scheme://host[:port]` origins the same-origin guard accepts. */
+  /** Lower-case `scheme://host[:port]`. */
   allowedOrigins: ReadonlySet<string>;
-  /** The per-start mutation capability (see the module comment). */
   capability: string;
-  /** When set, mutations and the session bootstrap answer {@link READ_ONLY}. */
   readOnly: boolean;
 }
 
-/**
- * Outcome of {@link guardRequest} and the per-route guards: the parsed path to
- * route, or a complete rejection the caller writes verbatim.
- */
-export type GuardResult =
-  | { ok: true; pathname: string }
-  | { ok: false; status: number; body: unknown; headers?: Record<string, string> };
+type GuardResult = { ok: true; pathname: string } | { ok: false; status: number; body: unknown };
 
 const reject = (status: number, error: string): GuardResult => ({
   ok: false,
@@ -242,24 +127,13 @@ const reject = (status: number, error: string): GuardResult => ({
 
 const BAD_REQUEST = reject(400, 'Bad request.');
 const MISDIRECTED = reject(421, 'Misdirected request.');
-const FORBIDDEN = reject(403, 'Forbidden.');
-
-/** The refusal for a mutation or session request on a read-only server. */
-export const READ_ONLY = {
-  ok: false,
-  status: 403,
-  body: { error: 'This viewer is read-only.', reason: 'read-only' },
-} as const satisfies GuardResult;
 
 /**
- * Runs before routing, for every request. Refuses any `Host` that is not one of
- * the server's own IP authorities, `localhost`, or a configured public URL
- * (DNS-rebinding defense), then parses the request target: origin-form
- * (`/path`) or absolute-form naming an allowed authority; anything else,
- * including a target whose path does not percent-decode, is a `400`. The
- * returned `pathname` is the only thing routing consumes.
+ * Runs before routing. An unknown `Host` is a `421` (DNS-rebinding defense).
+ * The target must be origin-form or absolute-form naming an allowed authority,
+ * and its path must percent-decode; else `400`. Routing sees only `pathname`.
  */
-export const guardRequest = (req: http.IncomingMessage, ctx: GuardContext): GuardResult => {
+const guardRequest = (req: http.IncomingMessage, ctx: GuardContext): GuardResult => {
   const host = (req.headers.host ?? '').toLowerCase();
   if (!ctx.allowedHosts.has(host)) return MISDIRECTED;
 
@@ -267,8 +141,7 @@ export const guardRequest = (req: http.IncomingMessage, ctx: GuardContext): Guar
   let url: URL;
   try {
     if (target.startsWith('/')) {
-      // `//authority/path` is scheme-relative, not origin-form; refuse it so the
-      // routed path is never taken from a smuggled authority.
+      // Scheme-relative `//authority/path` could smuggle an authority.
       if (target.startsWith('//')) return BAD_REQUEST;
       url = new URL(target, 'http://127.0.0.1');
     } else {
@@ -284,95 +157,60 @@ export const guardRequest = (req: http.IncomingMessage, ctx: GuardContext): Guar
 };
 
 /**
- * Same-origin policy for the session bootstrap and every mutation. The request
- * must carry no cross-site fetch metadata (`Sec-Fetch-Site` absent,
- * `same-origin` or `none` — a page we served, or a direct navigation) and any
- * `Origin` present must be `http://<allowed IP or localhost authority>` or
- * exactly a configured public URL. `same-site`, `cross-site`, `null`, and any
- * other Origin are all refused. Both headers are forbidden request headers in
- * browsers, so a page cannot forge them; non-browser callers are what the
- * capability is for.
+ * `Sec-Fetch-Site` must be absent, `same-origin`, or `none`, and any `Origin`
+ * must be allowed. A page cannot forge either header; non-browser callers are
+ * what the capability is for.
  */
-const guardSameOrigin = (req: http.IncomingMessage, ctx: GuardContext): GuardResult | null => {
+const isSameOrigin = (req: http.IncomingMessage, ctx: GuardContext): boolean => {
   const site = req.headers['sec-fetch-site'];
-  if (site !== undefined && site !== 'same-origin' && site !== 'none') return FORBIDDEN;
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
   const origin = req.headers.origin;
-  if (origin === undefined) return null;
-  return ctx.allowedOrigins.has(origin.toLowerCase()) ? null : FORBIDDEN;
+  return origin === undefined || ctx.allowedOrigins.has(origin.toLowerCase());
 };
 
-/** Constant-time check that {@link CAPABILITY_HEADER} carries this instance's token. */
-const guardCapability = (req: http.IncomingMessage, ctx: GuardContext): GuardResult | null => {
+/** Constant-time comparison. */
+const hasCapability = (req: http.IncomingMessage, ctx: GuardContext): boolean => {
   const header = req.headers[CAPABILITY_HEADER.toLowerCase()];
-  if (typeof header !== 'string') return FORBIDDEN;
+  if (typeof header !== 'string') return false;
   const presented = Buffer.from(header);
   const expected = Buffer.from(ctx.capability);
-  if (presented.length !== expected.length || !crypto.timingSafeEqual(presented, expected)) {
-    return FORBIDDEN;
-  }
-  return null;
+  return presented.length === expected.length && crypto.timingSafeEqual(presented, expected);
 };
 
-/** True when `Content-Type` is `application/json`, any case, parameters allowed. */
-const isJson = (req: http.IncomingMessage): boolean => {
-  const header = req.headers['content-type'];
-  if (typeof header !== 'string') return false;
-  const mediaType = header.split(';', 1)[0]?.trim().toLowerCase();
-  return mediaType === 'application/json';
-};
+const isJson = (req: http.IncomingMessage): boolean =>
+  req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() === 'application/json';
 
-// ---------------------------------------------------------------------------
-// Route handlers
-// ---------------------------------------------------------------------------
-
-/** The composite plan key grammar: `{id}--{slug}`, e.g. `28--plan-name`. */
-const COMPOSITE_KEY = /^[0-9]+--[a-z0-9-]+$/;
-
-/**
- * Validates a captured route segment as a composite plan key (`{id}--{slug}`).
- * URL-decodes exactly once, then accepts the result only if it is non-empty,
- * carries no path separator (`/`, `\`), no `..`, no NUL byte, no leading `.`,
- * and matches the composite grammar. The grammar already excludes separators
- * and dots; the explicit checks are defense-in-depth. Returns the validated key
- * string, or `null`. No path is ever constructed from the segment.
- */
-const validateCompositeKey = (segment: string): string | null => {
-  let decoded: string;
+const decodeSegment = (segment: string | undefined): string | null => {
+  if (segment === undefined) return null;
   try {
-    decoded = decodeURIComponent(segment);
+    return decodeURIComponent(segment);
   } catch {
     return null;
   }
-  if (decoded === '') return null;
-  if (decoded.includes('/') || decoded.includes('\\') || decoded.includes('..')) return null;
-  if (decoded.includes('\0')) return null;
-  if (decoded.startsWith('.')) return null;
-  if (!COMPOSITE_KEY.test(decoded)) return null;
-  return decoded;
 };
 
-/** Parses `/api/plans/:key` -> composite key, or `null` if it fails validation. */
-const parsePlanId = (pathname: string): string | null => {
-  const match = /^\/api\/plans\/([^/]+)\/?$/.exec(pathname);
-  if (!match || match[1] === undefined) return null;
-  return validateCompositeKey(match[1]);
-};
-
-/** Parses `/api/plans/:key/archive` -> composite key, or `null` if it fails validation. */
-const parseArchivePlanId = (pathname: string): string | null => {
-  const match = /^\/api\/plans\/([^/]+)\/archive\/?$/.exec(pathname);
-  if (!match || match[1] === undefined) return null;
-  return validateCompositeKey(match[1]);
-};
+const COMPOSITE_KEY = /^[0-9]+--[a-z0-9-]+$/;
 
 /**
- * Max accepted request-body size (bytes). The self-review body is tiny JSON,
- * but the config-write route carries whole markdown files, which can exceed
- * 64 KiB once edited — so the cap is 1 MiB.
+ * Decodes once and returns the `{id}--{slug}` key, or `null`. The separator,
+ * `..`, NUL, and leading-dot checks repeat the grammar as defense in depth.
  */
+const validateCompositeKey = (segment: string | undefined): string | null => {
+  const decoded = decodeSegment(segment);
+  if (decoded === null) return null;
+  const unsafe =
+    decoded === '' ||
+    decoded.includes('/') ||
+    decoded.includes('\\') ||
+    decoded.includes('..') ||
+    decoded.includes('\0') ||
+    decoded.startsWith('.');
+  return unsafe || !COMPOSITE_KEY.test(decoded) ? null : decoded;
+};
+
+/** Config writes carry whole Markdown files, which can pass 64 KiB. */
 const MAX_BODY_BYTES = 1024 * 1024;
 
-/** A body-reading failure that already knows its HTTP status. */
 class BodyError extends Error {
   constructor(
     readonly status: number,
@@ -383,10 +221,8 @@ class BodyError extends Error {
 }
 
 /**
- * Reads and JSON-parses a request body. Rejects with a {@link BodyError}: `413`
- * when the declared or actual size exceeds {@link MAX_BODY_BYTES}, `400` when
- * the body is empty or not JSON. An oversized body is answered, not reset, so
- * the client sees the `413`; Node drains the remainder after the response.
+ * Rejects with `413` over {@link MAX_BODY_BYTES}, `400` when empty or not JSON.
+ * An oversized body is answered, not reset, so the client sees the `413`.
  */
 const readJsonBody = (req: http.IncomingMessage): Promise<unknown> =>
   new Promise((resolve, reject) => {
@@ -426,12 +262,11 @@ const readJsonBody = (req: http.IncomingMessage): Promise<unknown> =>
     req.on('error', reject);
   });
 
-const bodyErrorStatus = (err: unknown): number => (err instanceof BodyError ? err.status : 500);
-
-/** Everything a route handler may need; `pathname` comes from the guard. */
 interface RouteContext {
   root: string;
   pathname: string;
+  /** Raw, still percent-encoded capture groups. */
+  params: readonly string[];
   events: EventsHub;
   guard: GuardContext;
   selfReviewDeps?: LaunchDeps;
@@ -445,19 +280,13 @@ type RouteHandler = (
 
 interface Route {
   pattern: RegExp;
-  /** Accepted methods, also the `Allow` header on a `405`. */
+  /** Also the `Allow` header on a `405`. */
   methods: readonly string[];
-  /** When set, the request must pass {@link guardSameOrigin} (`403` otherwise). */
   sameOrigin?: true;
-  /**
-   * A workspace mutation or process launch: implies `sameOrigin` and requires
-   * {@link CAPABILITY_HEADER} (`403` otherwise). Both run before the media-type
-   * check and before any body is read.
-   */
+  /** Implies `sameOrigin` and requires {@link CAPABILITY_HEADER}. */
   mutation?: true;
-  /** The session bootstrap: refused on a read-only server, like a mutation. */
+  /** The session bootstrap; refused when read-only, like a mutation. */
   issuesCapability?: true;
-  /** When set, the request must carry `Content-Type: application/json` (`415` otherwise). */
   requiresJson?: true;
   handle: RouteHandler;
 }
@@ -471,7 +300,6 @@ const sendReadFailure = (res: http.ServerResponse, err: unknown): void => {
   });
 };
 
-/** Wraps a synchronous workspace read as a `200` JSON route. */
 const readRoute =
   (read: (ctx: RouteContext) => unknown): RouteHandler =>
   (_req, res, ctx) => {
@@ -486,7 +314,7 @@ const readRoute =
   };
 
 const handlePlanDetail: RouteHandler = (_req, res, ctx) => {
-  const key = parsePlanId(ctx.pathname);
+  const key = validateCompositeKey(ctx.params[0]);
   if (key === null) {
     sendJson(res, 404, { error: 'Invalid plan id' });
     return;
@@ -505,51 +333,43 @@ const handlePlanDetail: RouteHandler = (_req, res, ctx) => {
   sendJson(res, 200, detail);
 };
 
-/**
- * Handles `POST /api/plans/:id/archive`: delegates entirely to the {@link
- * archivePlan} operation and maps its discriminated result to status codes
- * without duplicating validation. A JSON body is required; `{}` is enough.
- */
+/** Failure responses for a mutation; a `500` sends `fallback`, never internals. */
+const failureResponder = (res: http.ServerResponse, fallback: string) => {
+  const fail = (status: number, message: string): void => {
+    sendError(res, status, { error: status === 500 ? fallback : message });
+  };
+  const onError = (err: unknown): void => {
+    if (err instanceof BodyError) fail(err.status, err.message);
+    else fail(500, fallback);
+  };
+  return { fail, onError };
+};
+
+const ARCHIVE_STATUS: Record<Extract<ArchiveResult, { ok: false }>['reason'], number> = {
+  'not-found': 404,
+  'not-done': 409,
+  'already-archived': 409,
+  'destination-exists': 409,
+  'fs-error': 500,
+};
+
+/** All validation lives in {@link archivePlan}. A JSON body is required; `{}` is enough. */
 const handleArchive: RouteHandler = (req, res, ctx) => {
-  const key = parseArchivePlanId(ctx.pathname);
+  const key = validateCompositeKey(ctx.params[0]);
   if (key === null) {
     sendJson(res, 400, { error: 'Invalid plan id.' });
     return;
   }
-
+  const { fail, onError } = failureResponder(res, 'Failed to archive plan.');
   readJsonBody(req)
     .then(() => archivePlan(ctx.root, key))
     .then(result => {
-      if (result.ok) {
-        sendJson(res, 200, result.plan);
-        return;
-      }
-      switch (result.reason) {
-        case 'not-found':
-          sendJson(res, 404, { error: result.message });
-          return;
-        case 'not-done':
-        case 'already-archived':
-        case 'destination-exists':
-          sendJson(res, 409, { error: result.message });
-          return;
-        default:
-          // fs-error: a safe, fixed message — never leak internals.
-          sendJson(res, 500, { error: 'Failed to archive plan.' });
-      }
+      if (result.ok) sendJson(res, 200, result.plan);
+      else fail(ARCHIVE_STATUS[result.reason], result.message);
     })
-    .catch((err: unknown) => {
-      const status = bodyErrorStatus(err);
-      sendError(res, status, {
-        error: err instanceof BodyError ? err.message : 'Failed to archive plan.',
-      });
-    });
+    .catch(onError);
 };
 
-/**
- * Handles `POST /api/self-review`: launches the external self-review binary for
- * the requested plan path.
- */
 const handleSelfReview: RouteHandler = (req, res, ctx) => {
   readJsonBody(req)
     .then(body => {
@@ -564,37 +384,29 @@ const handleSelfReview: RouteHandler = (req, res, ctx) => {
       sendJson(res, result.status, result.body, result.headers);
     })
     .catch((err: unknown) => {
-      sendError(res, bodyErrorStatus(err), {
+      sendError(res, err instanceof BodyError ? err.status : 500, {
         ok: false,
         error: err instanceof Error ? err.message : 'Failed to launch self-review.',
       });
     });
 };
 
-/** Parses `/api/config/:kind/:id` -> `{ kind, id }`, or `null` if malformed. */
-const parseConfigTarget = (pathname: string): { kind: string; id: string } | null => {
-  const match = /^\/api\/config\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
-  if (!match || match[1] === undefined || match[2] === undefined) return null;
-  try {
-    return { kind: decodeURIComponent(match[1]), id: decodeURIComponent(match[2]) };
-  } catch {
-    return null;
-  }
+const CONFIG_WRITE_STATUS: Record<Extract<ConfigWriteResult, { ok: false }>['reason'], number> = {
+  'invalid-kind': 400,
+  'invalid-id': 400,
+  'not-found': 404,
+  'fs-error': 500,
 };
 
-/**
- * Handles `PUT /api/config/:kind/:id`: reads `{ content }` from the JSON body,
- * delegates to the {@link writeConfigFile} guard, and maps its discriminated
- * result to status codes. On success returns the refreshed config slice so the
- * client can update without a second fetch.
- */
+/** Answers with the refreshed config slice so the client needs no second fetch. */
 const handleConfigWrite: RouteHandler = (req, res, ctx) => {
-  const target = parseConfigTarget(ctx.pathname);
-  if (!target) {
+  const kind = decodeSegment(ctx.params[0]);
+  const id = decodeSegment(ctx.params[1]);
+  if (kind === null || id === null) {
     sendJson(res, 400, { error: 'Invalid config path.' });
     return;
   }
-
+  const { fail, onError } = failureResponder(res, 'Failed to write config file.');
   readJsonBody(req)
     .then(body => {
       const content = (body as { content?: unknown }).content;
@@ -602,36 +414,17 @@ const handleConfigWrite: RouteHandler = (req, res, ctx) => {
         sendJson(res, 400, { error: 'Request body must include string "content".' });
         return;
       }
-      return writeConfigFile(ctx.root, target.kind, target.id, content).then(result => {
-        if (result.ok) {
-          sendJson(res, 200, getConfig(ctx.root));
-          return;
-        }
-        switch (result.reason) {
-          case 'invalid-kind':
-          case 'invalid-id':
-            sendJson(res, 400, { error: result.message });
-            return;
-          case 'not-found':
-            sendJson(res, 404, { error: result.message });
-            return;
-          default:
-            // fs-error: a safe, fixed message — never leak internals.
-            sendJson(res, 500, { error: 'Failed to write config file.' });
-        }
+      return writeConfigFile(ctx.root, kind, id, content).then(result => {
+        if (result.ok) sendJson(res, 200, getConfig(ctx.root));
+        else fail(CONFIG_WRITE_STATUS[result.reason], result.message);
       });
     })
-    .catch((err: unknown) => {
-      sendError(res, bodyErrorStatus(err), {
-        error: err instanceof BodyError ? err.message : 'Failed to write config file.',
-      });
-    });
+    .catch(onError);
 };
 
 /**
- * The built-in API, most specific paths first. A path is matched before its
- * method is checked, so a known path with the wrong method is a `405` and a
- * mutation path can never fall through to a read handler.
+ * Most specific paths first. Path matches before method, so a wrong method is a
+ * `405` and a mutation path never falls through to a read handler.
  */
 const API_ROUTES: readonly Route[] = [
   {
@@ -656,14 +449,10 @@ const API_ROUTES: readonly Route[] = [
   {
     pattern: /^\/api\/events\/?$/,
     methods: ['GET'],
-    handle: (req, res, ctx) => {
-      ctx.events.apiHandler(req, res, { pathname: ctx.pathname });
-    },
+    handle: (req, res, ctx) => ctx.events.handleConnection(req, res),
   },
   {
-    // Capability bootstrap: the only response that ever carries the token. A
-    // cross-origin page cannot read it (no CORS headers), a cross-site fetch is
-    // refused outright, and the Host guard already stopped DNS rebinding.
+    // The only response carrying the token; without CORS headers no other origin reads it.
     pattern: /^\/api\/session\/?$/,
     methods: ['GET'],
     sameOrigin: true,
@@ -673,7 +462,7 @@ const API_ROUTES: readonly Route[] = [
     },
   },
   {
-    pattern: /^\/api\/plans\/[^/]+\/archive\/?$/,
+    pattern: /^\/api\/plans\/([^/]+)\/archive\/?$/,
     methods: ['POST'],
     mutation: true,
     requiresJson: true,
@@ -687,70 +476,68 @@ const API_ROUTES: readonly Route[] = [
     handle: handleSelfReview,
   },
   {
-    pattern: /^\/api\/config\/[^/]+\/[^/]+\/?$/,
+    pattern: /^\/api\/config\/([^/]+)\/([^/]+)\/?$/,
     methods: ['PUT'],
     mutation: true,
     requiresJson: true,
     handle: handleConfigWrite,
   },
-  { pattern: /^\/api\/plans\/[^/]+\/?$/, methods: READ_METHODS, handle: handlePlanDetail },
+  { pattern: /^\/api\/plans\/([^/]+)\/?$/, methods: READ_METHODS, handle: handlePlanDetail },
 ];
 
+/** The first route whose pattern matches, with its capture groups. */
+const matchRoute = (pathname: string): { route: Route; params: string[] } | undefined => {
+  for (const route of API_ROUTES) {
+    const match = route.pattern.exec(pathname);
+    if (match) return { route, params: match.slice(1) };
+  }
+  return undefined;
+};
+
 /**
- * Routes a guarded `/api/*` request through {@link API_ROUTES}. Check order,
- * after the Host guard that already ran: path, method, read-only mode, Origin
- * and fetch metadata, capability, media type, then the handler — which is the
- * first thing to read the body, touch a file, or launch a process.
+ * Check order: path, method, read-only, Origin and fetch metadata, capability,
+ * media type. Only then does a handler read the body, touch a file, or spawn.
  */
-const routeApi = (req: http.IncomingMessage, res: http.ServerResponse, ctx: RouteContext): void => {
-  const route = API_ROUTES.find(candidate => candidate.pattern.test(ctx.pathname));
-  if (!route) {
+const routeApi = (
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  ctx: Omit<RouteContext, 'params'>
+): void => {
+  const found = matchRoute(ctx.pathname);
+  if (!found) {
     sendJson(res, 404, { error: `Unknown API route: ${ctx.pathname}` });
     return;
   }
+  const { route, params } = found;
   if (!route.methods.includes(req.method ?? '')) {
     sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: route.methods.join(', ') });
     return;
   }
   if (ctx.guard.readOnly && (route.mutation || route.issuesCapability)) {
-    sendJson(res, READ_ONLY.status, READ_ONLY.body);
+    sendJson(res, 403, { error: 'This viewer is read-only.', reason: 'read-only' });
     return;
   }
-  const rejection =
-    (route.sameOrigin || route.mutation ? guardSameOrigin(req, ctx.guard) : null) ??
-    (route.mutation ? guardCapability(req, ctx.guard) : null);
-  if (rejection && !rejection.ok) {
-    sendJson(res, rejection.status, rejection.body, rejection.headers);
+  if (
+    ((route.sameOrigin || route.mutation) && !isSameOrigin(req, ctx.guard)) ||
+    (route.mutation && !hasCapability(req, ctx.guard))
+  ) {
+    sendJson(res, 403, { error: 'Forbidden.' });
     return;
   }
   if (route.requiresJson && !isJson(req)) {
     sendJson(res, 415, { error: 'Content-Type must be application/json.' });
     return;
   }
-  route.handle(req, res, ctx);
+  route.handle(req, res, { ...ctx, params });
 };
 
 /**
- * The Content Security Policy for the SPA, sent on every static response (the
- * HTML document and its assets; a non-HTML asset ignores it, which is harmless).
- * Everything the page loads is self-hosted from `dist-web/`, so the baseline is
- * `'self'`. The exceptions, and why:
- *
- * - `style-src 'unsafe-inline'`: CodeMirror 6 injects its `<style>` elements at
- *   runtime and Mermaid's rendered SVG embeds a `<style>` block, neither of
- *   which can be hashed ahead of time. Scripts have no such exception: the
- *   pre-paint theme guard is the self-hosted `/theme-guard.js`, not an inline
- *   block, so `script-src` stays `'self'` with no hash and no `unsafe-eval`.
- * - `img-src data:`: the markdown sanitizer admits bounded `data:image/*`
- *   images; remote image sources are already stripped there.
- * - `connect-src 'self'`: the `/api/*` fetches and the `/api/events`
- *   EventSource are same-origin.
- * - `object-src`, `base-uri`, `form-action`: `'none'` — the page embeds no
- *   plugins, sets no base URL, and submits no forms (the sanitizer removes
- *   authored `<form>`s; this makes a surviving one unable to post anywhere).
- * - `frame-ancestors 'none'`: the viewer is never embedded. This directive only
- *   works in the header form, which is why the policy is a header and not a
- *   `<meta http-equiv>`.
+ * Everything is self-hosted from `dist-web/`. Exceptions:
+ * - `style-src 'unsafe-inline'`: CodeMirror and Mermaid inject `<style>` at
+ *   runtime. Scripts get none: the theme guard is a file, not inline.
+ * - `img-src data:`: the sanitizer admits bounded `data:image/*` only.
+ * - `form-action 'none'`: a form that survives sanitizing cannot post.
+ * - `frame-ancestors` works only as a header, hence no `<meta>` policy.
  */
 export const CONTENT_SECURITY_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
@@ -758,10 +545,8 @@ export const CONTENT_SECURITY_POLICY =
   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /**
- * Sent on every response, API and static alike. `nosniff` and a same-origin
- * resource policy stop another origin from loading a JSON or SSE response as a
- * script, image, or style; `no-referrer` keeps plan URLs out of the `Referer`
- * sent when a user follows an external link in rendered Markdown.
+ * On every response. `nosniff` and CORP stop another origin loading API output
+ * as a script, image, or style; `no-referrer` keeps plan URLs out of `Referer`.
  */
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'X-Content-Type-Options': 'nosniff',
@@ -769,7 +554,6 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Referrer-Policy': 'no-referrer',
 };
 
-/** Streams a static file with an appropriate content type and the CSP. */
 const sendFile = (res: http.ServerResponse, filePath: string): void => {
   res.writeHead(200, {
     'Content-Type': mimeFor(filePath),
@@ -786,12 +570,10 @@ const sendFile = (res: http.ServerResponse, filePath: string): void => {
 const ASSETS_MISSING_MESSAGE =
   'Web assets not found. Build the web app first (e.g. `npm run build:web`).';
 
-/** Serves the SPA: a real file under the assets root, else the index fallback. */
+/** A real file under the assets root, else `index.html` so client routing works. */
 const handleStatic = (res: http.ServerResponse, assetsDir: string, pathname: string): void => {
   const indexFile = path.join(assetsDir, 'index.html');
-
-  // Resolve the request path under assetsDir and guard against traversal. The
-  // guard already proved `pathname` decodes; a throw here is a 400 upstream.
+  // Traversal guard. A decode throw here would be a 400 upstream.
   const relative = decodeURIComponent(pathname).replace(/^\/+/, '');
   const resolved = path.resolve(assetsDir, relative);
   const assetsRoot = path.resolve(assetsDir);
@@ -801,79 +583,46 @@ const handleStatic = (res: http.ServerResponse, assetsDir: string, pathname: str
     res.end('Forbidden');
     return;
   }
-
-  // A real, non-directory file under the assets root: serve it directly.
-  try {
-    if (relative !== '' && fs.statSync(resolved).isFile()) {
-      sendFile(res, resolved);
-      return;
-    }
-  } catch {
-    // Not a file; fall through to the SPA index fallback.
+  if (relative !== '' && isFile(resolved)) {
+    sendFile(res, resolved);
+  } else if (isFile(indexFile)) {
+    sendFile(res, indexFile);
+  } else {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(ASSETS_MISSING_MESSAGE);
   }
-
-  // SPA fallback: serve index.html for any non-file route so client routing works.
-  try {
-    if (fs.statSync(indexFile).isFile()) {
-      sendFile(res, indexFile);
-      return;
-    }
-  } catch {
-    // index.html missing -> assets not built.
-  }
-
-  res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end(ASSETS_MISSING_MESSAGE);
 };
 
-/** Opens the default browser at `url`. Failures are logged, never fatal. */
+/** A failed open never stops the server. */
 const openBrowser = (url: string): void => {
   try {
-    const platform = process.platform;
-    let command: string;
-    let args: string[];
-    if (platform === 'darwin') {
-      command = 'open';
-      args = [url];
-    } else if (platform === 'win32') {
-      command = 'cmd';
-      args = ['/c', 'start', '', url];
-    } else {
-      command = 'xdg-open';
-      args = [url];
-    }
+    const { platform } = process;
+    const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'cmd' : 'xdg-open';
+    const args = platform === 'win32' ? ['/c', 'start', '', url] : [url];
     const child = spawn(command, args, { stdio: 'ignore', detached: true });
-    child.on('error', () => {
-      /* a failed open must not stop the server */
-    });
+    child.on('error', () => undefined);
     child.unref();
   } catch {
-    /* non-fatal */
+    // Ignored; see above.
   }
 };
-
-// ---------------------------------------------------------------------------
-// Server
-// ---------------------------------------------------------------------------
 
 const DEFAULT_HOST = '127.0.0.1';
 const IPV6_LOOPBACK = '::1';
 
-/** `host:port` as a browser writes it in `Host`, bracketing IPv6 literals. */
+/** `host:port` as a browser writes it in `Host`. */
 const authorityOf = (address: string, port: number): string =>
   `${address.includes(':') ? `[${address}]` : address}:${port}`;
 
 const WILDCARD_ADDRESSES = new Set(['0.0.0.0', '::']);
 
-export const isLoopbackAddress = (address: string): boolean =>
+const isLoopbackAddress = (address: string): boolean =>
   address === IPV6_LOOPBACK || address.startsWith('127.') || address.startsWith('::ffff:127.');
 
 /**
- * IP addresses a browser may name in `Host` for a server bound to `bound`. A
- * wildcard bind accepts the machine's interface addresses as read at startup
- * (IPv4 only for `0.0.0.0`). Link-local IPv6 is skipped: a browser cannot put a
- * zone id in `Host`. Only IP literals are accepted because they cannot be
- * DNS-rebound; `localhost` is added by the caller.
+ * IP literals only, because they cannot be DNS-rebound. A wildcard bind takes
+ * the interface addresses at startup; link-local IPv6 is skipped because a
+ * browser cannot put a zone id in `Host`.
  */
 export const hostAddressesFor = (
   bound: string,
@@ -892,15 +641,9 @@ export const hostAddressesFor = (
   return [...addresses];
 };
 
-/** Outcome of {@link parsePublicUrls}: normalised origins, or the first refusal. */
 export type PublicUrlsResult = { ok: true; origins: string[] } | { ok: false; error: string };
 
-/**
- * Validates `--public-url` values: an absolute `http`/`https` URL with no
- * credentials, no path beyond `/`, and no query or fragment. Each yields its
- * origin as a browser sends it in `Origin` (lower-cased host, default port
- * dropped, IDN as punycode), deduplicated.
- */
+/** Each `--public-url` must be a bare `http(s)` origin; returns them as browsers send `Origin`. */
 export const parsePublicUrls = (values: readonly string[]): PublicUrlsResult => {
   const origins = new Set<string>();
   for (const [index, raw] of values.entries()) {
@@ -926,23 +669,14 @@ export const parsePublicUrls = (values: readonly string[]): PublicUrlsResult => 
   return { ok: true, origins: [...origins] };
 };
 
-/**
- * Creates and starts the HTTP server, resolving with the bound URL once it is
- * listening. Rejects on invalid `publicUrls` or a genuine listen/bind error.
- */
 export const startServer = async (opts: ServeOptions): Promise<ServeHandle> => {
   const publicUrls = parsePublicUrls(opts.publicUrls ?? []);
   if (!publicUrls.ok) throw new Error(publicUrls.error);
-  const extraHandlers = opts.apiHandlers ?? [];
   const events = new EventsHub(opts.root, opts.debounceMs);
 
-  // One capability per start; it lives in this closure and leaves the process
-  // only through `GET /api/session` (and the test-only handle field).
   const capability = crypto.randomBytes(32).toString('base64url');
 
-  // `allowedHosts` is filled in once `listen` resolves (port 0 is ephemeral);
-  // empty until then, which refuses everything — no request can arrive before
-  // that anyway.
+  // Filled in after `listen` (port 0 is ephemeral); empty refuses everything.
   const guardContext: GuardContext = {
     allowedHosts: new Set(),
     allowedOrigins: new Set(),
@@ -950,22 +684,18 @@ export const startServer = async (opts: ServeOptions): Promise<ServeHandle> => {
     readOnly: opts.readOnly === true,
   };
 
-  // One launch registry per instance, so self-review admission is bounded for
-  // this server's lifetime; a test-supplied registry still wins.
+  // Bounds self-review launches per instance; a test-supplied registry wins.
   const selfReviewDeps: LaunchDeps = { registry: createLaunchRegistry(), ...opts.selfReviewDeps };
 
   const handleRequest = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const guard = guardRequest(req, guardContext);
     if (!guard.ok) {
-      sendJson(res, guard.status, guard.body, guard.headers);
+      sendJson(res, guard.status, guard.body);
       return;
     }
     const { pathname } = guard;
 
     if (pathname.startsWith('/api/')) {
-      for (const handler of extraHandlers) {
-        if (handler(req, res, { root: opts.root, pathname })) return;
-      }
       routeApi(req, res, {
         root: opts.root,
         pathname,
@@ -983,9 +713,7 @@ export const startServer = async (opts: ServeOptions): Promise<ServeHandle> => {
     handleStatic(res, opts.assetsDir, pathname);
   };
 
-  // The one exception boundary: a throw anywhere in the synchronous path is a
-  // bounded error response, never a dead process. Async handlers own their own
-  // `.catch`, each of which ends in `sendError`.
+  // The one exception boundary for the synchronous path; async handlers catch their own.
   const server = http.createServer((req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
     try {
@@ -997,7 +725,6 @@ export const startServer = async (opts: ServeOptions): Promise<ServeHandle> => {
     }
   });
 
-  // Requests the HTTP parser itself rejects get a minimal 400 and a closed socket.
   server.on('clientError', (err: Error & { code?: string }, socket) => {
     if (err.code === 'ECONNRESET' || !socket.writable) {
       socket.destroy();
@@ -1006,7 +733,6 @@ export const startServer = async (opts: ServeOptions): Promise<ServeHandle> => {
     socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
   });
 
-  // Tear the watcher and open client streams down with the server.
   server.on('close', () => events.close());
 
   const listenOn = (host: string): Promise<void> =>
@@ -1035,8 +761,7 @@ export const startServer = async (opts: ServeOptions): Promise<ServeHandle> => {
   }
   const boundPort = address.port;
   const authorities = hostAddressesFor(address.address).map(a => authorityOf(a, boundPort));
-  // `127.0.0.1` and `localhost` are always allowed; IPv6 and non-loopback
-  // authorities only where the server listens. Lower-cased to match the guard.
+  // `127.0.0.1` and `localhost` are always allowed; other authorities only where bound.
   const ownHosts = [...authorities, `${DEFAULT_HOST}:${boundPort}`, `localhost:${boundPort}`].map(
     a => a.toLowerCase()
   );
@@ -1052,9 +777,8 @@ export const startServer = async (opts: ServeOptions): Promise<ServeHandle> => {
   ]);
 
   // A wildcard bind is opened locally through IPv4 loopback.
-  const url = WILDCARD_ADDRESSES.has(address.address)
-    ? `http://${authorityOf(DEFAULT_HOST, boundPort)}`
-    : `http://${authorityOf(address.address, boundPort)}`;
+  const openHost = WILDCARD_ADDRESSES.has(address.address) ? DEFAULT_HOST : address.address;
+  const url = `http://${authorityOf(openHost, boundPort)}`;
   events.start();
   if (opts.open) openBrowser(url);
   return {

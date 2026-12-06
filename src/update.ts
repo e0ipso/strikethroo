@@ -1,6 +1,4 @@
-/**
- * Unified update command: refresh workspace via init, then update workflow skills.
- */
+/** Update command: refresh the workspace via init, then update the workflow skills. */
 
 import * as path from 'path';
 import { spawn } from 'child_process';
@@ -10,9 +8,10 @@ import chalk from 'chalk';
 import { init } from './index';
 import { loadMetadata } from './metadata';
 import { resolveInitHarnesses } from './resolve-init-harnesses';
-import { CommandResult, InitMetadata, UpdateOptions } from './types';
+import { CommandResult, UpdateOptions } from './types';
+import { DIVIDER, formatSectionHeader, toError } from './cli-output';
+import { errorMessage } from './skill-scripts/shared/primitives';
 
-/** Strikethroo workflow skills targeted by `strikethroo update`. */
 export const STRIKETHROO_WORKFLOW_SKILLS = [
   'st-create-plan',
   'st-refine-plan',
@@ -26,19 +25,8 @@ export const STRIKETHROO_WORKFLOW_SKILLS = [
 export const SKILLS_INSTALLER_EXECUTABLE = 'npx';
 export const SKILLS_INSTALLER_STDIO = ['inherit', 'pipe', 'pipe'] as const;
 
-/**
- * Exact installer package and arguments passed to npx.
- */
 export function buildSkillsInstallerArgs(): string[] {
   return ['skills', 'update', ...STRIKETHROO_WORKFLOW_SKILLS];
-}
-
-function resolvePath(baseDir: string | undefined, ...segments: string[]): string {
-  const base = baseDir || '.';
-  const validSegments = segments.filter(
-    segment => segment !== null && segment !== undefined && segment !== ''
-  );
-  return path.resolve(base, ...validSegments);
 }
 
 export interface UpdateResult extends CommandResult {
@@ -47,7 +35,8 @@ export interface UpdateResult extends CommandResult {
 }
 
 /**
- * Preserve interactive input and stream output while detecting zero-exit failures.
+ * Inherits stdin for the installer's prompts and tees its output, because the
+ * installer can exit 0 without updating anything.
  */
 export async function runSkillsInstaller(cwd: string): Promise<{ success: boolean; code: number }> {
   return new Promise(resolve => {
@@ -87,77 +76,41 @@ export async function runSkillsInstaller(cwd: string): Promise<{ success: boolea
   });
 }
 
-/**
- * Refresh an initialized workspace and update installed Strikethroo workflow skills.
- */
+function failedUpdate(message: string, error?: Error): UpdateResult {
+  console.error(chalk.red(`\n✗ Update failed: ${message}\n`));
+  return { success: false, workspaceSuccess: false, skillsSuccess: false, message, error };
+}
+
 export async function update(options: UpdateOptions): Promise<UpdateResult> {
   const baseDir = options.destinationDirectory || '.';
-  const resolvedBaseDir = resolvePath(baseDir);
-  const metadataPath = resolvePath(baseDir, '.ai/strikethroo/.init-metadata.json');
-
-  let existingMetadata: InitMetadata | null;
-  try {
-    existingMetadata = await loadMetadata(metadataPath);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to read workspace metadata.';
-    console.error(chalk.red(`\n✗ Update failed: ${message}\n`));
-    return {
-      success: false,
-      workspaceSuccess: false,
-      skillsSuccess: false,
-      message,
-      error: error instanceof Error ? error : new Error(String(error)),
-    };
-  }
-  if (!existingMetadata) {
-    const message =
-      'Workspace is not initialized. Run `strikethroo init --harnesses <harnesses>` first.';
-    console.error(chalk.red(`\n✗ Update failed: ${message}\n`));
-    return {
-      success: false,
-      workspaceSuccess: false,
-      skillsSuccess: false,
-      message,
-    };
-  }
 
   let harnesses: string;
   try {
-    const resolved = resolveInitHarnesses({
+    const existingMetadata = await loadMetadata(
+      path.resolve(baseDir, '.ai/strikethroo/.init-metadata.json')
+    );
+    if (!existingMetadata) {
+      return failedUpdate(
+        'Workspace is not initialized. Run `strikethroo init --harnesses <harnesses>` first.'
+      );
+    }
+    harnesses = resolveInitHarnesses({
       explicit: options.harnesses,
       saved: existingMetadata.harnesses,
-    });
-    harnesses = resolved.harnesses.join(',');
+    }).harnesses.join(',');
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Failed to resolve harness selection.';
-    console.error(chalk.red(`\n✗ Update failed: ${message}\n`));
-    return {
-      success: false,
-      workspaceSuccess: false,
-      skillsSuccess: false,
-      message,
-      error: error instanceof Error ? error : new Error(String(error)),
-    };
+    return failedUpdate(errorMessage(error), toError(error));
   }
 
   console.log(chalk.bold.white('\nStrikethroo Update'));
-  console.log(chalk.gray('─'.repeat(80)));
-  console.log(`\n${chalk.cyan.bold('Workspace Refresh')}\n${chalk.cyan('─'.repeat(80))}\n`);
+  console.log(chalk.gray(DIVIDER));
+  console.log(formatSectionHeader('Workspace Refresh'));
 
-  const workspaceResult = await init({
-    harnesses,
-    destinationDirectory: options.destinationDirectory,
-    force: options.force,
-    ignore: options.ignore,
-    profile: options.profile,
-    mode: 'update',
-  });
+  const workspaceResult = await init({ ...options, harnesses, mode: 'update' });
 
-  const workspaceSuccess = workspaceResult.success;
+  console.log(formatSectionHeader('Workflow Skills'));
 
-  console.log(`\n${chalk.cyan.bold('Workflow Skills')}\n${chalk.cyan('─'.repeat(80))}\n`);
-
-  if (!workspaceSuccess) {
+  if (!workspaceResult.success) {
     console.error(chalk.red('✗ Workspace refresh failed. Skipping skills update.\n'));
     return {
       success: false,
@@ -168,9 +121,8 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
     };
   }
 
-  console.log(
-    chalk.gray(`  Running: ${SKILLS_INSTALLER_EXECUTABLE} ${buildSkillsInstallerArgs().join(' ')}`)
-  );
+  const installerCommand = `${SKILLS_INSTALLER_EXECUTABLE} ${buildSkillsInstallerArgs().join(' ')}`;
+  console.log(chalk.gray(`  Running: ${installerCommand}`));
   console.log(
     chalk.gray(
       '  The installer checks matching project and global skills. Incomplete installs keep the refreshed workspace.'
@@ -178,16 +130,12 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
   );
   console.log('');
 
-  const installer = await runSkillsInstaller(resolvedBaseDir);
+  const installer = await runSkillsInstaller(path.resolve(baseDir));
 
   console.log('');
   console.log(chalk.bold('Update summary'));
-  console.log(chalk.gray('─'.repeat(80)));
-  console.log(
-    `  ${workspaceSuccess ? chalk.green('✓') : chalk.red('✗')} Workspace: ${
-      workspaceSuccess ? 'refreshed' : 'failed'
-    }`
-  );
+  console.log(chalk.gray(DIVIDER));
+  console.log(`  ${chalk.green('✓')} Workspace: refreshed`);
   console.log(
     `  ${installer.success ? chalk.green('✓') : chalk.red('✗')} Workflow skills: ${
       installer.success ? 'updated' : 'not updated'
@@ -201,9 +149,7 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
         'Skills update did not complete. Re-run `strikethroo update` after resolving the installer issue, or run:'
       )
     );
-    console.log(
-      chalk.gray(`  ${SKILLS_INSTALLER_EXECUTABLE} ${buildSkillsInstallerArgs().join(' ')}`)
-    );
+    console.log(chalk.gray(`  ${installerCommand}`));
   }
 
   console.log('');
@@ -214,15 +160,12 @@ export async function update(options: UpdateOptions): Promise<UpdateResult> {
   );
   console.log('');
 
-  const success = workspaceSuccess && installer.success;
   return {
-    success,
-    workspaceSuccess,
+    success: installer.success,
+    workspaceSuccess: true,
     skillsSuccess: installer.success,
-    message: success
+    message: installer.success
       ? 'Strikethroo workspace and workflow skills updated successfully.'
-      : workspaceSuccess
-        ? 'Workspace refreshed, but workflow skills update did not complete.'
-        : 'Update failed.',
+      : 'Workspace refreshed, but workflow skills update did not complete.',
   };
 }

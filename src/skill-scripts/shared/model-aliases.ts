@@ -1,27 +1,9 @@
 /**
- * Model alias resolution for routed task execution and harness `cli_args`.
- *
- * A routing target or `cli_args` option may name a model family (`gpt-sol`,
- * `gpt-terra`, `grok`) instead of an exact id. For harnesses with a known
- * machine-readable model-list command (`codex debug models`,
- * `cursor-agent --list-models`), Strikethroo runs that command directly without
- * an LLM and deterministically resolves exact ids and family names against the
- * full listed output — for both native current-harness targets and external
- * launches.
- *
- * When a harness has no direct lister or its list command fails during an
- * external readiness probe, the probe asks the harness model to run its
- * model-list command and map each configured name. The model's answer is
- * untrusted: this module accepts a mapping only when the id appears in the
- * reported list and has a safe shape. An exact id that appears in the list
- * always maps to itself, whatever the model said.
- *
- * When neither direct listing nor the probe can obtain a model list, the probe
- * maps names from its own knowledge. Such a mapping cannot be checked against a
- * list, so it is accepted on shape alone and a wrong id fails at launch. A name
- * it leaves out keeps its configured value. When a list exists and a name
- * cannot be mapped to it, an external target is unavailable and routing moves
- * to the next target.
+ * Model family names (`gpt-sol`, `grok`) in routing targets and `cli_args`,
+ * resolved to exact ids. Direct listers run without an LLM. Otherwise the probe
+ * model maps names; its answer is untrusted and counts only for a listed,
+ * safely shaped id. A mapping from model knowledge (no list) is accepted on
+ * shape alone and fails at launch if wrong.
  */
 
 import { spawn } from 'child_process';
@@ -30,36 +12,28 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import type { Harness } from '../../types';
-import type { RoutingConfig } from './execution-routing';
+import type { RoutingConfig, RoutingTarget } from './execution-routing';
+import { isObjectRecord as isRecord } from './primitives';
 
-/** One configured model name for a harness, with the effort it runs at. */
 export interface ModelRequest {
   model: string;
   reasoningEffort?: string;
 }
 
-/** One model reported by a harness CLI's model-list command. */
 export interface ListedModel {
   id: string;
-  /** False when the CLI marks the model hidden/deprecated (e.g. Codex `visibility: "hide"`). */
+  /** False when the CLI hides the model (Codex `visibility: "hide"`). */
   visible: boolean;
-  /** Optional lower-is-better rank reported by the CLI (e.g. Codex `priority`). */
+  /** Lower is better (Codex `priority`). */
   priority?: number;
 }
 
-/**
- * Where a {@link ModelMap} came from: `list` when every id was checked against
- * the model list the harness printed, `knowledge` when the model mapped names
- * without a list, `none` when the probe wrote no usable answer.
- */
+/** `list`: every id was checked against a printed list. `none`: no usable answer. */
 export type ModelMapSource = 'list' | 'knowledge' | 'none';
 
-/**
- * The validated mapping one probe produced. `resolved` maps
- * {@link modelRequestKey} values to model ids.
- */
 export interface ModelMap {
   source: ModelMapSource;
+  /** {@link modelRequestKey} to model id. */
   resolved: Record<string, string>;
 }
 
@@ -74,17 +48,12 @@ export type ModelResolution =
   | { kind: 'pass-through'; model: string }
   | { kind: 'unresolved'; detail: string };
 
-/**
- * Harnesses whose CLI and native subagent tool resolve family aliases
- * themselves (`opus`, `sonnet`). Their configured names pass through
- * unchanged, because the native tool accepts only those aliases.
- */
+/** Their native subagent tool accepts only aliases (`opus`, `sonnet`), so names pass through. */
 export const NATIVE_ALIAS_HARNESSES: ReadonlySet<Harness> = new Set<Harness>(['claude']);
 
-/** File the probe model writes its model list and mapping to. */
 export const MODEL_MAP_FILE = 'strikethroo-models.json';
 
-/** Version of the mapping prompt and parser; part of the availability cache key. */
+/** Version of the mapping prompt and parser; part of the cache key. */
 export const MODEL_MAP_VERSION = 5;
 
 const MAX_MODEL_MAP_BYTES = 256 * 1024;
@@ -94,12 +63,7 @@ const DIRECT_MODEL_LIST_TIMEOUT_MS = 10_000;
 /** Codex `debug models` embeds system prompts (~840 KiB today); keep a generous cap. */
 const DIRECT_MODEL_LIST_MAX_BYTES = 16 * 1024 * 1024;
 
-/**
- * Accepted model id shape. Covers ids such as `gpt-6.1-sol`, `grok-4.7-xhigh`,
- * `provider/model`, and bracketed parameters like `name[effort=high]`. Ids are
- * passed as argv elements, never through a shell, but a strict shape also
- * keeps model output out of later prompts and logs.
- */
+/** Ids go to argv, never a shell; the strict shape also keeps model output out of prompts and logs. */
 const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+=,[\]-]{0,199}$/;
 
 const ESC = String.fromCharCode(0x1b);
@@ -115,9 +79,13 @@ const FOUR_DIGIT_YEAR_TOKEN = /^\d{4,}$/;
 const isVersionToken = (token: string): boolean =>
   NUMERIC_VERSION_TOKEN.test(token) && !FOUR_DIGIT_YEAR_TOKEN.test(token);
 
-/** Stable key of one request in a {@link ModelMap}. */
 export const modelRequestKey = (request: ModelRequest): string =>
   JSON.stringify([request.model, request.reasoningEffort ?? null]);
+
+export const targetModelRequest = (target: RoutingTarget): ModelRequest =>
+  target.reasoning_effort === undefined
+    ? { model: target.model }
+    : { model: target.model, reasoningEffort: target.reasoning_effort };
 
 /** The distinct requests of all `groups`, sorted by key. */
 export const mergeModelRequests = (...groups: readonly ModelRequest[][]): ModelRequest[] => {
@@ -129,39 +97,29 @@ export const mergeModelRequests = (...groups: readonly ModelRequest[][]): ModelR
     .map(([, request]) => request);
 };
 
-/**
- * Collect the distinct model requests that routing can send to `harness`,
- * sorted by key. Empty for a harness that resolves aliases natively.
- */
+/** The distinct requests routing can send to `harness`. */
 export const collectModelRequests = (config: RoutingConfig, harness: Harness): ModelRequest[] => {
   if (NATIVE_ALIAS_HARNESSES.has(harness)) return [];
   return mergeModelRequests(
     config.profiles.flatMap(profile =>
-      profile.targets
-        .filter(target => target.harness === harness)
-        .map(target =>
-          target.reasoning_effort === undefined
-            ? { model: target.model }
-            : { model: target.model, reasoningEffort: target.reasoning_effort }
-        )
+      profile.targets.filter(target => target.harness === harness).map(targetModelRequest)
     )
   );
 };
 
-/** Hash of a request set, so a configuration change invalidates cached mappings. */
+/** A configuration change invalidates cached mappings. */
 export const modelRequestsHash = (requests: readonly ModelRequest[]): string =>
   createHash('sha256')
     .update(JSON.stringify({ version: MODEL_MAP_VERSION, requests: requests.map(modelRequestKey) }))
     .digest('hex');
 
-/** Probe prompt lines that ask for the model list and the mapping. */
 export const modelMappingPrompt = (harness: Harness, requests: readonly ModelRequest[]): string =>
   [
     '',
-    MODEL_LIST_COMMANDS[harness] === undefined
+    DIRECT_MODEL_LISTERS[harness] === undefined
       ? 'Then run the command your harness provides to list the models you can use, such as ' +
         'its model-list subcommand or flag. Do not guess the list.'
-      : `Then run \`${MODEL_LIST_COMMANDS[harness]}\` to list the models you can use. If that ` +
+      : `Then run \`${DIRECT_MODEL_LISTERS[harness].command}\` to list the models you can use. If that ` +
         'command fails, find the model-list command your harness provides. Do not guess the list.',
     `Create ${MODEL_MAP_FILE} in the current workspace with JSON of this exact shape:`,
     '{"listCommand": "<the command you ran>", "models": ["<every model id it printed>"], ' +
@@ -184,12 +142,8 @@ export const modelMappingPrompt = (harness: Harness, requests: readonly ModelReq
     '',
   ].join('\n');
 
-/** Whether `value` has the accepted model id shape. */
 export const isModelId = (value: unknown): value is string =>
   typeof value === 'string' && MODEL_ID_PATTERN.test(value);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const extractModelId = (entry: unknown): unknown => {
   if (typeof entry === 'string') return entry;
@@ -199,7 +153,7 @@ const extractModelId = (entry: unknown): unknown => {
 
 const NO_ANSWER: ModelMap = { source: 'none', resolved: {} };
 
-/** Parse `codex debug models` JSON output into normalized model entries. */
+/** `codex debug models` JSON. */
 export const parseCodexModelsOutput = (stdout: string): ListedModel[] | null => {
   let parsed: unknown;
   try {
@@ -230,7 +184,7 @@ export const parseCodexModelsOutput = (stdout: string): ListedModel[] | null => 
   return entries.length > 0 ? entries : null;
 };
 
-/** Parse `cursor-agent --list-models` text output into normalized model entries. */
+/** `cursor-agent --list-models` text. */
 export const parseCursorModelsOutput = (stdout: string): ListedModel[] | null => {
   const clean = stdout.replace(ANSI_ESCAPE_PATTERN, '');
   const entries: ListedModel[] = [];
@@ -253,7 +207,7 @@ interface DirectModelListSpec {
   readonly parse: (stdout: string) => ListedModel[] | null;
 }
 
-/** Single source of truth for CLIs with a verified non-LLM model-list command. */
+/** CLIs with a verified non-LLM model-list command. */
 const DIRECT_MODEL_LISTERS: Readonly<Partial<Record<Harness, DirectModelListSpec>>> = {
   codex: {
     command: 'codex debug models',
@@ -267,22 +221,10 @@ const DIRECT_MODEL_LISTERS: Readonly<Partial<Record<Harness, DirectModelListSpec
   },
 };
 
-/**
- * Known model-list commands, named in the prompt so the probe model does not
- * have to discover them. A harness without an entry is asked to find its own.
- */
-export const MODEL_LIST_COMMANDS: Readonly<Partial<Record<Harness, string>>> = Object.fromEntries(
-  Object.entries(DIRECT_MODEL_LISTERS).map(([harness, spec]) => [harness, spec.command])
-);
-
-/** Whether Strikethroo can list models for `harness` directly without an LLM. */
 export const hasDirectModelLister = (harness: Harness): boolean =>
   !NATIVE_ALIAS_HARNESSES.has(harness) && DIRECT_MODEL_LISTERS[harness] !== undefined;
 
-/**
- * Run a harness CLI's non-LLM model-list command directly and parse its output.
- * Returns `null` when the harness has no direct lister or the command fails.
- */
+/** `null` when the harness has no direct lister or the command fails. */
 export const listHarnessModels = (
   harness: Harness,
   executable: string,
@@ -335,11 +277,8 @@ interface ParsedModelFamily {
 }
 
 /**
- * Split a model id into its versionless family key and numeric version parts.
- * Only the first contiguous numeric version run after the leading token is
- * stripped (so `gpt-6.2-sol` -> family `gpt-sol`, version `[6, 2]`, and
- * `claude-3-5-sonnet` -> family `claude-sonnet`, version `[3, 5]`, while a
- * dated snapshot `gpt-6-2026-01-15` keeps its date in the family key).
+ * Strips only the first numeric version run after the leading token:
+ * `claude-3-5-sonnet` is `claude-sonnet` `[3, 5]`; `gpt-6-2026-01-15` keeps its date.
  */
 const parseModelFamily = (id: string): ParsedModelFamily => {
   const slash = id.lastIndexOf('/');
@@ -381,11 +320,8 @@ const compareVersions = (a: readonly number[], b: readonly number[]): number => 
 };
 
 /**
- * Deterministically match one configured model request against a harness's
- * listed models. Exact ids always map to themselves; versionless family names
- * pick the newest visible listed model in that family (preferring an
- * effort-suffixed id when `reasoningEffort` is present and encoded in the
- * listed ids).
+ * Exact ids map to themselves; a versionless family picks the newest visible
+ * listed id, preferring one suffixed with the requested effort.
  */
 export const matchModelFromList = (
   entries: readonly ListedModel[],
@@ -436,7 +372,6 @@ export const matchModelFromList = (
   return pickBestForFamily(lowerModel);
 };
 
-/** Resolve every request that matches `entries` deterministically. */
 export const resolveModelsFromList = (
   entries: readonly ListedModel[],
   requests: readonly ModelRequest[]
@@ -450,11 +385,8 @@ export const resolveModelsFromList = (
 };
 
 /**
- * Validate the probe model's answer against the requests it was given.
- *
- * Invalid list entries are dropped. With a list, a mapping counts only when it
- * names a listed id, and an exact id that is listed maps to itself. Without
- * one, a mapping counts when it has a valid id shape.
+ * With a list, a mapping counts only for a listed id, and a listed exact id
+ * maps to itself. Without one, any valid id shape counts.
  */
 export const parseModelMapping = (content: string, requests: readonly ModelRequest[]): ModelMap => {
   let parsed: unknown;
@@ -469,18 +401,11 @@ export const parseModelMapping = (content: string, requests: readonly ModelReque
   const aliases = isRecord(parsed.aliases) ? parsed.aliases : {};
   const fromList = listed.size > 0;
 
-  const modelCounts = new Map<string, number>();
-  for (const request of requests) {
-    modelCounts.set(request.model, (modelCounts.get(request.model) ?? 0) + 1);
-  }
-
   const resolved: Record<string, string> = {};
   requests.forEach((request, index) => {
     const indexedAlias = aliases[String(index + 1)];
-    const namedAlias =
-      indexedAlias === undefined && modelCounts.get(request.model) === 1
-        ? aliases[request.model]
-        : undefined;
+    const unique = requests.filter(other => other.model === request.model).length === 1;
+    const namedAlias = indexedAlias === undefined && unique ? aliases[request.model] : undefined;
     const candidate = listed.has(request.model) ? request.model : (indexedAlias ?? namedAlias);
     if (isModelId(candidate) && (!fromList || listed.has(candidate))) {
       resolved[modelRequestKey(request)] = candidate;
@@ -489,10 +414,7 @@ export const parseModelMapping = (content: string, requests: readonly ModelReque
   return { source: fromList ? 'list' : 'knowledge', resolved };
 };
 
-/**
- * Read and validate the mapping file from a probe workspace. A missing,
- * linked, oversized, or unreadable file means no usable list.
- */
+/** A missing, linked, oversized, or unreadable file means no usable answer. */
 export const readModelMapping = (
   workspace: string,
   requests: readonly ModelRequest[]
@@ -507,20 +429,13 @@ export const readModelMapping = (
   }
 };
 
-/** Whether a cached value has the {@link ModelMap} shape. */
 export const isModelMap = (value: unknown): value is ModelMap =>
   isRecord(value) &&
   MODEL_MAP_SOURCES.has(value.source) &&
   isRecord(value.resolved) &&
   Object.values(value.resolved).every(isModelId);
 
-/**
- * Resolve the model a target runs with.
- *
- * A mapped name resolves; `verified` is true only when its id came from the
- * harness's model list. An unmapped name is unresolved when a list exists,
- * and otherwise passes through unchanged.
- */
+/** An unmapped name is unresolved when a list exists, and otherwise passes through. */
 export const resolveModel = (
   harness: Harness,
   map: ModelMap | undefined,

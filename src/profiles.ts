@@ -1,16 +1,7 @@
 /**
- * Profile Package Contract and Import Preparation
- *
- * Defines the manifest schema (`profile.yaml`) and on-disk surface every
- * profile package — local folder or cloned repository — must satisfy, and
- * owns the import steps that run before any workspace mutation: source
- * resolution (local folder / GitHub shorthand / git URL), shallow-clone
- * materialization of remote profiles, contract validation, and staging of
- * the effective template tree (shipped defaults + profile overlay).
- *
- * Validation is side-effect-free: it only reads the package directory.
- * Materialization and staging write only to temp directories under the OS
- * temp root, and every temp directory is removed on every exit path.
+ * Profile package contract and import preparation. Everything here runs before
+ * any workspace write. Validation only reads the package; cloning and staging
+ * write only to temp directories, removed on every exit path.
  */
 
 import { execFile } from 'child_process';
@@ -22,103 +13,45 @@ import { promisify } from 'util';
 import * as yaml from 'js-yaml';
 import { ProfileError } from './types';
 import { getConfigFiles } from './conflict-detector';
+import { errorMessage, isObjectRecord } from './skill-scripts/shared/primitives';
 
 const execFileAsync = promisify(execFile);
 
-/**
- * Manifest schema version this CLI build understands.
- *
- * Profiles live in external repositories the CLI can never migrate, so a
- * manifest declaring a different version is refused with a message naming
- * both versions and the upgrade direction.
- */
+/** Profiles live in repositories the CLI cannot migrate, so any other version is refused. */
 export const PROFILE_MANIFEST_SCHEMA_VERSION = 1;
 
-/**
- * A single entry in a manifest's `requires` or `recommends` list.
- *
- * Strictly informational: printed during import, never probed, executed,
- * or installed.
- */
+/** Informational only: printed at import, never probed, executed, or installed. */
 export interface ProfileRequirement {
-  /**
-   * What kind of prerequisite this is
-   */
   kind: 'skill' | 'tool';
-  /**
-   * Name of the required skill or tool
-   */
   name: string;
-  /**
-   * Optional human-facing installation hint
-   */
   install?: string;
 }
 
-/**
- * Parsed `profile.yaml` manifest
- */
 export interface ProfileManifest {
-  /**
-   * Manifest format version (must equal PROFILE_MANIFEST_SCHEMA_VERSION)
-   */
   schema_version: number;
-  /**
-   * Profile identity (kebab-case), echoed at import and recorded in provenance
-   */
   name: string;
-  /**
-   * One-line summary shown during init
-   */
   description: string;
-  /**
-   * Long-form statement of what the profile is tuned for
-   */
   purpose?: string;
-  /**
-   * Free-form discovery/labeling tags
-   */
   tags?: string[];
-  /**
-   * Hard prerequisites without which the profile's hooks/config malfunction
-   */
+  /** Hard prerequisites. */
   requires?: ProfileRequirement[];
-  /**
-   * Soft pairings that complement the profile
-   */
+  /** Soft pairings. */
   recommends?: ProfileRequirement[];
-  /**
-   * Attribution
-   */
   author?: string;
 }
 
-/**
- * Kebab-case: lowercase alphanumeric segments separated by single hyphens
- */
-const KEBAB_CASE_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const KEBAB_CASE_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** Directories allowed directly under `config/`, each holding only flat `*.md` files. */
+const ALLOWED_CONFIG_SUBDIRS: readonly string[] = ['hooks', 'templates', 'shared'];
+
+const ALLOWED_CONFIG_ROOT_FILES: readonly string[] = ['config.yaml', 'STRIKETHROO.md'];
 
 /**
- * Directories allowed directly under `config/`, each holding only `*.md` files
- */
-const ALLOWED_CONFIG_SUBDIRS = ['hooks', 'templates', 'shared'] as const;
-
-/**
- * Files allowed directly under `config/`
- */
-const ALLOWED_CONFIG_ROOT_FILES = ['config.yaml', 'STRIKETHROO.md'] as const;
-
-/**
- * Validate a profile package directory against the contract.
+ * Top-level entries other than `profile.yaml` and `config/` are ignored, so a
+ * repository may carry `README.md` or `.git`.
  *
- * Checks, in order: `profile.yaml` exists and parses as a YAML mapping, the
- * manifest fields satisfy the schema, and the `config/` surface contains only
- * allowed files. Top-level entries other than `profile.yaml` and `config/`
- * are ignored (a repository may carry `README.md`, `.git`, etc.).
- *
- * @param profileDir - Absolute or relative path to the package root
- * @returns The parsed manifest on success
- * @throws ProfileError naming the offending field or file on any violation
+ * @throws ProfileError naming the offending field or file
  */
 export async function validateProfilePackage(profileDir: string): Promise<ProfileManifest> {
   const manifest = await readManifest(profileDir);
@@ -126,73 +59,33 @@ export async function validateProfilePackage(profileDir: string): Promise<Profil
   return manifest;
 }
 
-/**
- * GitHub `<user>/<repo-name>` shorthand, tested only after the existing-path
- * check fails
- */
 const GITHUB_SHORTHAND_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]+$/;
 
-/**
- * Prefix for every temp directory this module creates under the OS temp root
- */
 const PROFILE_TEMP_PREFIX = 'strikethroo-profile-';
 
-/**
- * A `--profile` value resolved to its concrete source
- */
+/** An absolute package path read in place (`local`), or a clone URL (`git`). */
 export interface ResolvedProfileSource {
-  /**
-   * Whether the profile is read in place ('local') or cloned via git ('git')
-   */
   kind: 'local' | 'git';
-  /**
-   * Absolute local package path ('local') or git clone URL ('git')
-   */
   location: string;
 }
 
-/**
- * Result of preparing a profile import, ready for the init copy machinery
- */
 export interface PreparedProfileImport {
-  /**
-   * Temp directory mirroring `templates/strikethroo/` with the profile's
-   * `config/` files overlaid — the effective source tree for init
-   */
+  /** Temp copy of `templates/strikethroo/` with the profile's `config/` overlaid. */
   stagingDir: string;
-  /**
-   * The profile's validated manifest
-   */
   manifest: ProfileManifest;
-  /**
-   * `config/` paths the package supplies, relative to the workspace root
-   * (for example `config/hooks/PRE_PLAN.md`), sorted
-   */
+  /** Sorted `config/` paths the package supplies, relative to the workspace root. */
   configFiles: string[];
-  /**
-   * Resolved provenance: the clone URL or the absolute local package path,
-   * with any URL credentials removed (see {@link redactSourceCredentials})
-   */
+  /** Clone URL or absolute package path, credentials removed. */
   source: string;
-  /**
-   * Removes every temp directory this import created; safe to call more
-   * than once and tolerant of already-removed paths
-   */
+  /** Removes every temp directory of this import; idempotent. */
   cleanup: () => Promise<void>;
 }
 
 /**
- * Resolve a `--profile` value to its source.
+ * The order is the contract: an existing directory, then the GitHub
+ * `<user>/<repo>` shorthand, then a verbatim git URL. A relative path that
+ * looks like `user/repo` therefore resolves as the folder.
  *
- * Resolution order is contractual: (a) the value names an existing directory
- * on disk → local package folder; (b) the value matches the GitHub
- * `<user>/<repo-name>` shorthand → expanded to the canonical GitHub clone
- * URL; (c) otherwise → treated verbatim as a git URL (covers GitLab, ssh
- * URLs, and any git host). The existing-path check runs first, so a relative
- * local path that happens to look like `user/repo` resolves as the folder.
- *
- * @param value - The raw `--profile` argument
- * @returns The resolved source kind and location
  * @throws ProfileError when the value names an existing non-directory path
  */
 export async function resolveProfileSource(value: string): Promise<ResolvedProfileSource> {
@@ -207,20 +100,12 @@ export async function resolveProfileSource(value: string): Promise<ResolvedProfi
           `or a git URL.`
       );
     }
-    // Bare-repo heuristic (minimal by design): an existing directory that
-    // carries no profile.yaml but does look like a git repository (a HEAD
-    // file or a .git entry) cannot be a usable local package, while git
-    // happily clones a local repo path as a URL. Treat it as a clone URL so
-    // `--profile /path/to/profile.git` (bare) materializes via clone instead
-    // of failing validation on the raw repository directory.
-    if (await isGitRepoWithoutManifest(localPath)) {
-      return { kind: 'git', location: localPath };
-    }
+    // A repository without profile.yaml (such as a bare `profile.git`) is cloned, not read in place.
+    if (await isGitRepoWithoutManifest(localPath)) return { kind: 'git', location: localPath };
     return { kind: 'local', location: localPath };
   }
 
-  // Anything else reaches `git clone` as an argument, so refuse values git
-  // would read as an option even though the clone passes `--` as well.
+  // Defense in depth with the `--` in cloneRemoteProfile.
   if (value.startsWith('-')) {
     throw new ProfileError(
       `Profile source must not start with "-": '${value}' is not an existing directory and ` +
@@ -244,10 +129,7 @@ export async function resolveProfileSource(value: string): Promise<ResolvedProfi
   return { kind: 'git', location: value };
 }
 
-/**
- * The secret parts of a source URL: the password, and for every scheme but
- * ssh the user name too, which is where `https://<token>@host/...` puts a token.
- */
+/** The password, and for every scheme but ssh the user name, where `https://<token>@host` puts a token. */
 const sourceCredentials = (location: string): { url: URL; secrets: string[] } | null => {
   let url: URL;
   try {
@@ -259,10 +141,7 @@ const sourceCredentials = (location: string): { url: URL; secrets: string[] } | 
   return secrets.length === 0 ? null : { url, secrets };
 };
 
-/**
- * A profile source safe to print, record in `.init-metadata.json`, or put in an
- * error message: URL credentials are removed. Only git ever sees the raw value.
- */
+/** The source safe to print or record. Only git ever sees the raw value. */
 export function redactSourceCredentials(location: string): string {
   const credentials = sourceCredentials(location);
   if (!credentials) return location;
@@ -272,7 +151,6 @@ export function redactSourceCredentials(location: string): string {
   return url.toString();
 }
 
-/** `text` with every occurrence of the source's credentials removed. */
 const scrubSourceCredentials = (text: string, location: string): string => {
   const credentials = sourceCredentials(location);
   if (!credentials) return text;
@@ -290,22 +168,10 @@ const scrubSourceCredentials = (text: string, location: string): string => {
 };
 
 /**
- * Resolve, materialize, validate, and stage a profile for import.
+ * Resolve, clone if remote, validate, then stage. On success the caller must
+ * call `cleanup` once it has consumed `stagingDir`.
  *
- * Steps, in order: resolve the source; shallow-clone remote profiles into a
- * temp directory (local folders are read in place); validate the package
- * against the contract BEFORE any staging, so an invalid profile never
- * produces a staging tree; copy the shipped template tree into a temp
- * staging directory and overlay the profile's `config/` files.
- *
- * Every temp directory is removed on every failure path before the error is
- * rethrown. On success the caller receives `cleanup` and must invoke it once
- * the copy machinery has consumed `stagingDir`.
- *
- * @param profileValue - The raw `--profile` argument
- * @param shippedTemplateDir - Path to the shipped `templates/strikethroo/` tree
- * @returns The staging directory, validated manifest, resolved source, and cleanup
- * @throws ProfileError on resolution, clone, validation, or staging failure
+ * @throws ProfileError after removing every temp directory
  */
 export async function prepareProfileImport(
   profileValue: string,
@@ -313,7 +179,6 @@ export async function prepareProfileImport(
 ): Promise<PreparedProfileImport> {
   const tempDirs: string[] = [];
   const cleanup = async (): Promise<void> => {
-    // fs.remove is a no-op for already-gone paths, so cleanup is idempotent.
     await Promise.all(tempDirs.map(dir => fs.remove(dir)));
   };
 
@@ -341,24 +206,11 @@ export async function prepareProfileImport(
   }
 }
 
-/**
- * Shallow-clone a remote profile into a fresh temp directory.
- *
- * The temp directory is registered in `tempDirs` before the clone starts so
- * the caller's cleanup covers a half-written clone.
- *
- * @param url - Git clone URL (or local repo path git accepts as one)
- * @param tempDirs - Accumulator of temp directories to clean up
- * @returns Path to the cloned package root
- * @throws ProfileError when git is missing from PATH or the clone fails
- */
 async function cloneRemoteProfile(url: string, tempDirs: string[]): Promise<string> {
-  const cloneDir = await makeTempDir();
-  tempDirs.push(cloneDir);
+  const cloneDir = await makeTempDir(tempDirs);
 
   try {
-    // git clones into an existing empty directory without complaint. `--`
-    // ends option parsing so the source can never be read as a git option.
+    // `--` ends option parsing, so the source is never read as a git option.
     await execFileAsync('git', ['clone', '--depth', '1', '--', url, cloneDir]);
   } catch (error) {
     const shown = redactSourceCredentials(url);
@@ -371,7 +223,7 @@ async function cloneRemoteProfile(url: string, tempDirs: string[]): Promise<stri
       );
     }
     throw new ProfileError(
-      `Failed to clone profile from ${shown}: ${scrubSourceCredentials(formatCause(error), url)}. ` +
+      `Failed to clone profile from ${shown}: ${scrubSourceCredentials(errorMessage(error), url)}. ` +
         `Check that the URL is correct and reachable; local-folder imports need no git.`,
       error
     );
@@ -380,27 +232,13 @@ async function cloneRemoteProfile(url: string, tempDirs: string[]): Promise<stri
   return cloneDir;
 }
 
-/**
- * Build the effective template tree: shipped defaults + profile overlay.
- *
- * Copies the shipped `templates/strikethroo/` tree into a fresh temp staging
- * directory, then copies the profile's `config/` files over it. The staging
- * directory mirrors the shipped tree exactly, so downstream copy machinery
- * needs only a source-path parameter.
- *
- * @param shippedTemplateDir - Path to the shipped template tree
- * @param profileDir - Path to the validated package root
- * @param tempDirs - Accumulator of temp directories to clean up
- * @returns Path to the staging directory
- * @throws ProfileError when either copy fails
- */
+/** Shipped templates with the profile's `config/` overlaid, so init needs only a source path. */
 async function stageEffectiveTemplates(
   shippedTemplateDir: string,
   profileDir: string,
   tempDirs: string[]
 ): Promise<string> {
-  const stagingDir = await makeTempDir();
-  tempDirs.push(stagingDir);
+  const stagingDir = await makeTempDir(tempDirs);
 
   try {
     await fs.copy(shippedTemplateDir, stagingDir);
@@ -409,7 +247,7 @@ async function stageEffectiveTemplates(
     });
   } catch (error) {
     throw new ProfileError(
-      `Failed to stage the effective template tree for the profile: ${formatCause(error)}`,
+      `Failed to stage the effective template tree for the profile: ${errorMessage(error)}`,
       error
     );
   }
@@ -417,70 +255,59 @@ async function stageEffectiveTemplates(
   return stagingDir;
 }
 
-/**
- * Create a temp directory under the OS temp root with this module's prefix
- * @returns Absolute path to the new directory
- * @throws ProfileError when the directory cannot be created
- */
-async function makeTempDir(): Promise<string> {
+/** Registers the directory in `tempDirs` before use, so cleanup covers a half-written clone. */
+async function makeTempDir(tempDirs: string[]): Promise<string> {
   try {
-    return await fs.mkdtemp(path.join(os.tmpdir(), PROFILE_TEMP_PREFIX));
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), PROFILE_TEMP_PREFIX));
+    tempDirs.push(dir);
+    return dir;
   } catch (error) {
     throw new ProfileError(
-      `Failed to create a temporary directory under ${os.tmpdir()}: ${formatCause(error)}`,
+      `Failed to create a temporary directory under ${os.tmpdir()}: ${errorMessage(error)}`,
       error
     );
   }
 }
 
-/**
- * Detect a directory that is a git repository but not a profile package
- * @param dirPath - Absolute path to the existing directory
- * @returns True when profile.yaml is absent and a HEAD file or .git entry exists
- */
 async function isGitRepoWithoutManifest(dirPath: string): Promise<boolean> {
-  if (await fs.pathExists(path.join(dirPath, 'profile.yaml'))) {
-    return false;
-  }
+  if (await fs.pathExists(path.join(dirPath, 'profile.yaml'))) return false;
   return (
     (await fs.pathExists(path.join(dirPath, 'HEAD'))) ||
     (await fs.pathExists(path.join(dirPath, '.git')))
   );
 }
 
-/**
- * Type guard for an ENOENT spawn failure (binary missing from PATH)
- * @param error - Caught value
- * @returns True when the error carries code 'ENOENT'
- */
 function isEnoentError(error: unknown): boolean {
   return (
     typeof error === 'object' && error !== null && (error as { code?: string }).code === 'ENOENT'
   );
 }
 
-/**
- * Read and validate `profile.yaml` from the package root
- * @param profileDir - Path to the package root
- * @returns The validated manifest
- */
-async function readManifest(profileDir: string): Promise<ProfileManifest> {
-  const manifestPath = path.join(profileDir, 'profile.yaml');
-
-  let manifestStat: fs.Stats;
+/** Throws `missing` when the entry does not exist and `failure: <cause>` on other errors. */
+async function lstatPackageEntry(
+  entryPath: string,
+  missing: string,
+  failure: string
+): Promise<fs.Stats> {
   try {
-    manifestStat = await fs.lstat(manifestPath);
+    return await fs.lstat(entryPath);
   } catch (error) {
     if (isEnoentError(error)) {
-      throw new ProfileError(
-        `Profile manifest not found: expected profile.yaml at the package root (${profileDir})`
-      );
+      throw new ProfileError(missing);
     }
-    throw new ProfileError(
-      `Failed to read profile.yaml in ${profileDir}: ${formatCause(error)}`,
-      error
-    );
+    throw new ProfileError(`${failure}: ${errorMessage(error)}`, error);
   }
+}
+
+async function readManifest(profileDir: string): Promise<ProfileManifest> {
+  const manifestPath = path.join(profileDir, 'profile.yaml');
+  const readFailure = `Failed to read profile.yaml in ${profileDir}`;
+
+  const manifestStat = await lstatPackageEntry(
+    manifestPath,
+    `Profile manifest not found: expected profile.yaml at the package root (${profileDir})`,
+    readFailure
+  );
   if (manifestStat.isSymbolicLink()) {
     throw new ProfileError(
       `Profile package entry profile.yaml is a symbolic link (${manifestPath}). ` +
@@ -497,10 +324,7 @@ async function readManifest(profileDir: string): Promise<ProfileManifest> {
   try {
     rawContent = await fs.readFile(manifestPath, 'utf-8');
   } catch (error) {
-    throw new ProfileError(
-      `Failed to read profile.yaml in ${profileDir}: ${formatCause(error)}`,
-      error
-    );
+    throw new ProfileError(`${readFailure}: ${errorMessage(error)}`, error);
   }
 
   let parsed: unknown;
@@ -508,12 +332,12 @@ async function readManifest(profileDir: string): Promise<ProfileManifest> {
     parsed = yaml.load(rawContent);
   } catch (error) {
     throw new ProfileError(
-      `Failed to parse profile.yaml in ${profileDir} as YAML: ${formatCause(error)}`,
+      `Failed to parse profile.yaml in ${profileDir} as YAML: ${errorMessage(error)}`,
       error
     );
   }
 
-  if (!isPlainObject(parsed)) {
+  if (!isObjectRecord(parsed)) {
     throw new ProfileError(
       `Invalid profile.yaml in ${profileDir}: expected a YAML mapping of manifest fields, ` +
         `got ${describeType(parsed)}`
@@ -523,11 +347,24 @@ async function readManifest(profileDir: string): Promise<ProfileManifest> {
   return validateManifestFields(parsed);
 }
 
-/**
- * Validate the parsed manifest mapping field by field
- * @param data - Parsed YAML mapping
- * @returns The validated manifest
- */
+function invalidField(
+  field: string,
+  expected: string,
+  value: unknown,
+  required = false
+): ProfileError {
+  return new ProfileError(
+    `Invalid profile.yaml: ${required ? 'required ' : ''}field '${field}' must be ${expected}, ` +
+      `got ${describeType(value)}`
+  );
+}
+
+function optionalString(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw invalidField(field, 'a string', value);
+  return value;
+}
+
 function validateManifestFields(data: Record<string, unknown>): ProfileManifest {
   const schemaVersion = data.schema_version;
   if (schemaVersion === undefined || schemaVersion === null) {
@@ -537,19 +374,15 @@ function validateManifestFields(data: Record<string, unknown>): ProfileManifest 
     );
   }
   if (typeof schemaVersion !== 'number' || !Number.isInteger(schemaVersion)) {
+    throw invalidField('schema_version', 'an integer', schemaVersion);
+  }
+  if (schemaVersion > PROFILE_MANIFEST_SCHEMA_VERSION) {
     throw new ProfileError(
-      `Invalid profile.yaml: field 'schema_version' must be an integer, got ${describeType(
-        schemaVersion
-      )}`
+      `Profile manifest schema v${schemaVersion} is newer than this CLI supports ` +
+        `(v${PROFILE_MANIFEST_SCHEMA_VERSION}). Update the strikethroo CLI to import this profile.`
     );
   }
-  if (schemaVersion !== PROFILE_MANIFEST_SCHEMA_VERSION) {
-    if (schemaVersion > PROFILE_MANIFEST_SCHEMA_VERSION) {
-      throw new ProfileError(
-        `Profile manifest schema v${schemaVersion} is newer than this CLI supports ` +
-          `(v${PROFILE_MANIFEST_SCHEMA_VERSION}). Update the strikethroo CLI to import this profile.`
-      );
-    }
+  if (schemaVersion < PROFILE_MANIFEST_SCHEMA_VERSION) {
     throw new ProfileError(
       `Profile manifest schema v${schemaVersion} is older than this CLI supports ` +
         `(v${PROFILE_MANIFEST_SCHEMA_VERSION}). Update the profile to manifest schema ` +
@@ -559,10 +392,7 @@ function validateManifestFields(data: Record<string, unknown>): ProfileManifest 
 
   const name = data.name;
   if (typeof name !== 'string' || name.length === 0) {
-    throw new ProfileError(
-      "Invalid profile.yaml: required field 'name' must be a non-empty string, " +
-        `got ${describeType(name)}`
-    );
+    throw invalidField('name', 'a non-empty string', name, true);
   }
   if (!KEBAB_CASE_PATTERN.test(name)) {
     throw new ProfileError(
@@ -573,162 +403,70 @@ function validateManifestFields(data: Record<string, unknown>): ProfileManifest 
 
   const description = data.description;
   if (typeof description !== 'string' || description.trim().length === 0) {
-    throw new ProfileError(
-      "Invalid profile.yaml: required field 'description' must be a non-empty string, " +
-        `got ${describeType(description)}`
-    );
+    throw invalidField('description', 'a non-empty string', description, true);
   }
 
-  const manifest: ProfileManifest = {
-    schema_version: schemaVersion,
-    name,
-    description,
-  };
+  const manifest: ProfileManifest = { schema_version: schemaVersion, name, description };
 
-  const purpose = validateOptionalString(data, 'purpose');
-  if (purpose !== undefined) {
-    manifest.purpose = purpose;
-  }
-
-  const author = validateOptionalString(data, 'author');
-  if (author !== undefined) {
-    manifest.author = author;
-  }
+  const purpose = optionalString(data.purpose, 'purpose');
+  if (purpose !== undefined) manifest.purpose = purpose;
+  const author = optionalString(data.author, 'author');
+  if (author !== undefined) manifest.author = author;
 
   if (data.tags !== undefined && data.tags !== null) {
-    if (!Array.isArray(data.tags)) {
-      throw new ProfileError(
-        `Invalid profile.yaml: field 'tags' must be a list of strings, got ${describeType(
-          data.tags
-        )}`
-      );
-    }
+    if (!Array.isArray(data.tags)) throw invalidField('tags', 'a list of strings', data.tags);
     for (const [index, tag] of data.tags.entries()) {
-      if (typeof tag !== 'string') {
-        throw new ProfileError(
-          `Invalid profile.yaml: field 'tags[${index}]' must be a string, got ${describeType(tag)}`
-        );
-      }
+      if (typeof tag !== 'string') throw invalidField(`tags[${index}]`, 'a string', tag);
     }
     manifest.tags = data.tags as string[];
   }
 
   const requires = validateRequirementList(data, 'requires');
-  if (requires !== undefined) {
-    manifest.requires = requires;
-  }
-
+  if (requires !== undefined) manifest.requires = requires;
   const recommends = validateRequirementList(data, 'recommends');
-  if (recommends !== undefined) {
-    manifest.recommends = recommends;
-  }
+  if (recommends !== undefined) manifest.recommends = recommends;
 
   return manifest;
 }
 
-/**
- * Validate an optional string field on the manifest mapping
- * @param data - Parsed YAML mapping
- * @param field - Field name to check
- * @returns The string value, or undefined when the field is absent
- */
-function validateOptionalString(data: Record<string, unknown>, field: string): string | undefined {
-  const value = data[field];
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-  if (typeof value !== 'string') {
-    throw new ProfileError(
-      `Invalid profile.yaml: field '${field}' must be a string, got ${describeType(value)}`
-    );
-  }
-  return value;
-}
-
-/**
- * Validate an optional `requires`/`recommends` list on the manifest mapping
- * @param data - Parsed YAML mapping
- * @param field - Either 'requires' or 'recommends'
- * @returns The validated entries, or undefined when the field is absent
- */
 function validateRequirementList(
   data: Record<string, unknown>,
   field: 'requires' | 'recommends'
 ): ProfileRequirement[] | undefined {
   const value = data[field];
-  if (value === undefined || value === null) {
-    return undefined;
-  }
+  if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) {
-    throw new ProfileError(
-      `Invalid profile.yaml: field '${field}' must be a list of {kind, name, install?} entries, ` +
-        `got ${describeType(value)}`
-    );
+    throw invalidField(field, 'a list of {kind, name, install?} entries', value);
   }
 
   return value.map((entry, index) => {
-    if (!isPlainObject(entry)) {
-      throw new ProfileError(
-        `Invalid profile.yaml: field '${field}[${index}]' must be a mapping with 'kind' and ` +
-          `'name', got ${describeType(entry)}`
-      );
+    const at = `${field}[${index}]`;
+    if (!isObjectRecord(entry)) {
+      throw invalidField(at, "a mapping with 'kind' and 'name'", entry);
     }
-    const kind = entry.kind;
+    const { kind, name } = entry;
     if (kind !== 'skill' && kind !== 'tool') {
-      throw new ProfileError(
-        `Invalid profile.yaml: field '${field}[${index}].kind' must be 'skill' or 'tool', ` +
-          `got ${describeType(kind)}`
-      );
+      throw invalidField(`${at}.kind`, "'skill' or 'tool'", kind);
     }
-    const name = entry.name;
     if (typeof name !== 'string' || name.trim().length === 0) {
-      throw new ProfileError(
-        `Invalid profile.yaml: field '${field}[${index}].name' must be a non-empty string, ` +
-          `got ${describeType(name)}`
-      );
+      throw invalidField(`${at}.name`, 'a non-empty string', name);
     }
     const requirement: ProfileRequirement = { kind, name };
-    const install = entry.install;
-    if (install !== undefined && install !== null) {
-      if (typeof install !== 'string') {
-        throw new ProfileError(
-          `Invalid profile.yaml: field '${field}[${index}].install' must be a string, ` +
-            `got ${describeType(install)}`
-        );
-      }
-      requirement.install = install;
-    }
+    const install = optionalString(entry.install, `${at}.install`);
+    if (install !== undefined) requirement.install = install;
     return requirement;
   });
 }
 
-/**
- * Validate the package's `config/` surface against the allowlist.
- *
- * Allowed contents, relative to `config/`: `hooks/<name>.md`,
- * `templates/<name>.md`, `shared/<name>.md`, `config.yaml`, `STRIKETHROO.md`.
- * Everything else — dotfiles, `schemas/`, unexpected directories or
- * extensions, traversal-shaped names — is rejected. No partial acceptance.
- *
- * @param profileDir - Path to the package root
- */
+/** Anything outside the allowlist, including dotfiles and `schemas/`, rejects the whole package. */
 async function validateConfigSurface(profileDir: string): Promise<void> {
   const configDir = path.join(profileDir, 'config');
 
-  let configStat: fs.Stats;
-  try {
-    configStat = await fs.lstat(configDir);
-  } catch (error) {
-    if (isEnoentError(error)) {
-      throw new ProfileError(
-        `Profile package is missing its config/ directory: expected ${configDir}`
-      );
-    }
-    throw new ProfileError(
-      `Failed to inspect profile package config/ at ${configDir}: ${formatCause(error)}`,
-      error
-    );
-  }
+  const configStat = await lstatPackageEntry(
+    configDir,
+    `Profile package is missing its config/ directory: expected ${configDir}`,
+    `Failed to inspect profile package config/ at ${configDir}`
+  );
   if (configStat.isSymbolicLink()) {
     throw new ProfileError(
       `Profile package entry config/ is a symbolic link (${configDir}). Replace it with a ` +
@@ -741,11 +479,10 @@ async function validateConfigSurface(profileDir: string): Promise<void> {
 
   const rootEntries = await readEntries(configDir);
   for (const entry of rootEntries) {
-    rejectUnsafeSegment(entry.name, entry.name);
-    rejectSymbolicLink(entry, entry.name);
+    rejectUnsafeEntry(entry, entry.name);
 
     if (entry.isFile()) {
-      if (!(ALLOWED_CONFIG_ROOT_FILES as readonly string[]).includes(entry.name)) {
+      if (!ALLOWED_CONFIG_ROOT_FILES.includes(entry.name)) {
         throw new ProfileError(
           `Profile package contains a file outside the allowed config surface: ` +
             `config/${entry.name} (allowed at config/ root: ` +
@@ -756,7 +493,7 @@ async function validateConfigSurface(profileDir: string): Promise<void> {
     }
 
     if (entry.isDirectory()) {
-      if (!(ALLOWED_CONFIG_SUBDIRS as readonly string[]).includes(entry.name)) {
+      if (!ALLOWED_CONFIG_SUBDIRS.includes(entry.name)) {
         throw new ProfileError(
           `Profile package contains a directory outside the allowed config surface: ` +
             `config/${entry.name}/ (allowed directories: ` +
@@ -774,17 +511,11 @@ async function validateConfigSurface(profileDir: string): Promise<void> {
   }
 }
 
-/**
- * Validate that a config subdirectory contains only flat `*.md` files
- * @param dirPath - Absolute path to the subdirectory
- * @param relDir - Path of the subdirectory relative to `config/`
- */
 async function validateMarkdownOnlyDir(dirPath: string, relDir: string): Promise<void> {
   const entries = await readEntries(dirPath);
   for (const entry of entries) {
     const relPath = `${relDir}/${entry.name}`;
-    rejectUnsafeSegment(entry.name, relPath);
-    rejectSymbolicLink(entry, relPath);
+    rejectUnsafeEntry(entry, relPath);
 
     if (entry.isDirectory()) {
       throw new ProfileError(
@@ -801,42 +532,20 @@ async function validateMarkdownOnlyDir(dirPath: string, relDir: string): Promise
   }
 }
 
-/**
- * Read directory entries, wrapping filesystem failures in ProfileError
- * @param dirPath - Absolute path to the directory
- * @returns Directory entries with type information
- */
 async function readEntries(dirPath: string): Promise<fs.Dirent[]> {
   try {
     return await fs.readdir(dirPath, { withFileTypes: true });
   } catch (error) {
     throw new ProfileError(
-      `Failed to read profile package directory ${dirPath}: ${formatCause(error)}`,
+      `Failed to read profile package directory ${dirPath}: ${errorMessage(error)}`,
       error
     );
   }
 }
 
-/**
- * Reject a symbolic link anywhere in the config surface, naming the entry
- * @param entry - Directory entry read with file types
- * @param relPath - Path relative to `config/` for error reporting
- */
-function rejectSymbolicLink(entry: fs.Dirent, relPath: string): void {
-  if (entry.isSymbolicLink()) {
-    throw new ProfileError(
-      `Profile package entry config/${relPath} is a symbolic link. Replace it with a regular ` +
-        `file or directory; a package must carry its own copies of every file.`
-    );
-  }
-}
-
-/**
- * Reject dotfile, traversal, and separator-bearing entry names
- * @param segment - Single directory entry name
- * @param relPath - Path relative to `config/` for error reporting
- */
-function rejectUnsafeSegment(segment: string, relPath: string): void {
+/** Rejects traversal, separator-bearing, dotfile, and link entries. */
+function rejectUnsafeEntry(entry: fs.Dirent, relPath: string): void {
+  const segment = entry.name;
   if (segment === '..' || segment === '.') {
     throw new ProfileError(
       `Profile package contains a path-traversal entry name in its config surface: ` +
@@ -854,46 +563,20 @@ function rejectUnsafeSegment(segment: string, relPath: string): void {
       `Profile package contains a dotfile inside its config surface: config/${relPath}`
     );
   }
+  if (entry.isSymbolicLink()) {
+    throw new ProfileError(
+      `Profile package entry config/${relPath} is a symbolic link. Replace it with a regular ` +
+        `file or directory; a package must carry its own copies of every file.`
+    );
+  }
 }
 
-/**
- * Type guard for a plain object (YAML mapping)
- * @param value - Value to check
- * @returns True when the value is a non-null, non-array object
- */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * Describe a value's type for error messages
- * @param value - Value to describe
- * @returns Human-readable type description
- */
 function describeType(value: unknown): string {
-  if (value === null) {
-    return 'null';
-  }
-  if (value === undefined) {
-    return 'missing';
-  }
-  if (Array.isArray(value)) {
-    return 'a list';
-  }
-  // Never serialize a mapping: YAML aliases make a tiny document expand into
-  // an enormous object graph. Scalars are shown, bounded.
-  if (typeof value === 'object') {
-    return 'a mapping';
-  }
+  if (value === null) return 'null';
+  if (value === undefined) return 'missing';
+  if (Array.isArray(value)) return 'a list';
+  // Never serialize a mapping: YAML aliases can expand a tiny document enormously.
+  if (typeof value === 'object') return 'a mapping';
   const shown = JSON.stringify(value) ?? String(value);
   return `${typeof value} (${shown.length > 80 ? `${shown.slice(0, 77)}...` : shown})`;
-}
-
-/**
- * Extract a readable message from an unknown thrown value
- * @param error - Caught value
- * @returns The error message, or a string rendering of the value
- */
-function formatCause(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

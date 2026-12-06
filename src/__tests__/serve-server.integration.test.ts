@@ -1332,7 +1332,9 @@ describe('serve server: SSE admission, backpressure, and cleanup', () => {
     hub: EventsHub
   ): Promise<{ port: number; server: http.Server; close: () => Promise<void> }> => {
     const server = http.createServer((req, res) => {
-      if (!hub.apiHandler(req, res, { pathname: req.url ?? '' })) {
+      if (req.url === '/api/events' || req.url === '/api/events/') {
+        hub.handleConnection(req, res);
+      } else {
         res.writeHead(404);
         res.end();
       }

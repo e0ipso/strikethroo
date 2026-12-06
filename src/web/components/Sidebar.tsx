@@ -1,14 +1,3 @@
-/**
- * Persistent left sidebar — ported from the design's app-kit.jsx (Sidebar,
- * lines 86–113) with the rebrand corrections the plan mandates:
- *   - the brand wordmark reads `strikethroo`,
- *   - the footer reads `.ai/strikethroo/` (correcting the design's stale
- *     pre-rebrand workspace path).
- *
- * The active destination derives from the current route via `useRoute`; nav
- * items navigate via `useNavigate`. Presentation-only beyond that wiring.
- */
-
 import { Toggle } from '@base-ui-components/react/toggle';
 import { Icon, type IconName } from './primitives';
 import { cn } from '../vendor/utils/cn';
@@ -16,72 +5,37 @@ import { ThemeToggle } from '../theme/ThemeToggle';
 import { useCapabilities } from '../data/api';
 import { useNavigate, useRoute, type RouteSection } from '../router';
 
-interface NavItem {
-  label: 'Plans' | 'Archive' | 'Customize';
-  icon: IconName;
-  path: string;
-}
+type NavLabel = 'Plans' | 'Archive' | 'Customize';
 
-const NAV_ITEMS: NavItem[] = [
+const NAV_ITEMS: { label: NavLabel; icon: IconName; path: string }[] = [
   { label: 'Plans', icon: 'plans', path: '/' },
   { label: 'Archive', icon: 'archive', path: '/archive' },
   { label: 'Customize', icon: 'settings', path: '/customize' },
 ];
 
-/**
- * Compact brand mark shown when the rail is collapsed: the app favicon
- * (`public/favicon.svg`, served at `/favicon.svg`) rendered as-is, so the
- * collapsed rail shows the exact same struck-"s" tile logo as the browser tab.
- */
-function BrandMark({ size = 28 }: { size?: number }) {
-  return (
-    <span
-      className="inline-block text-ink [&_img]:block [&_svg]:block"
-      style={{ width: size, height: size }}
-      role="img"
-      aria-label="strikethroo"
-    >
-      <img src="/favicon.svg" width={size} height={size} alt="" />
-    </span>
-  );
-}
+/** A `Record` so a new route section without a nav entry fails to compile. */
+const ACTIVE_LABEL: Record<RouteSection, NavLabel> = {
+  plans: 'Plans',
+  planDetail: 'Plans',
+  taskDetail: 'Plans',
+  archive: 'Archive',
+  customize: 'Customize',
+  customizeDetail: 'Customize',
+};
 
-/**
- * Maps the active route section to the nav item label that should highlight.
- * No `default`: with the declared return type, a `RouteSection` member missing
- * from the switch is a compile error (TS2366), not a silent `undefined`.
- */
-function activeLabelFor(section: RouteSection): NavItem['label'] {
-  switch (section) {
-    case 'plans':
-    case 'planDetail':
-    case 'taskDetail':
-      return 'Plans';
-    case 'archive':
-      return 'Archive';
-    case 'customize':
-    case 'customizeDetail':
-      return 'Customize';
-  }
-}
-
-export interface SidebarProps {
-  /** Optional per-destination counts, keyed by nav label. */
-  counts?: Partial<Record<NavItem['label'], number>>;
-  /** Whether the rail is collapsed to an icon-only bar. */
+export function Sidebar({
+  counts = {},
+  collapsed = false,
+  onCollapsedChange,
+}: {
+  counts?: Partial<Record<NavLabel, number>>;
   collapsed?: boolean;
-  /** Called with the next collapsed state when the collapse toggle fires. */
   onCollapsedChange?: (collapsed: boolean) => void;
-}
-
-/** The workspace sidebar: brand, nav destinations, and footer. */
-export function Sidebar({ counts = {}, collapsed = false, onCollapsedChange }: SidebarProps) {
+}) {
   const route = useRoute();
   const navigate = useNavigate();
-  const active = activeLabelFor(route.section);
-
-  // The hosting project's identity (folder containing `.ai/strikethroo`).
-  // Falls back to the workspace path until capabilities resolve.
+  const active = ACTIVE_LABEL[route.section];
+  // The footer shows the hosting project, or the workspace path until it loads.
   const caps = useCapabilities();
   const project = caps.status === 'data' ? caps.data.project : undefined;
 
@@ -93,9 +47,6 @@ export function Sidebar({ counts = {}, collapsed = false, onCollapsedChange }: S
       aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
       title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
     >
-      {/* Chevron points "left" (toward the edge) when expanded — i.e. "collapse";
-         outward when collapsed. Rotation rides the Icon's style so it does not
-         depend on the `.icon` class surviving the primitives migration. */}
       <Icon
         name="chevron"
         size={16}
@@ -105,10 +56,7 @@ export function Sidebar({ counts = {}, collapsed = false, onCollapsedChange }: S
   );
 
   return (
-    // Pinned to the viewport (sticky + h-screen + self-start) so the footer and
-    // ThemeToggle stay visible regardless of how tall the main content grows —
-    // a recorded project practice. `self-start` opts out of the grid stretch so
-    // `h-screen` (not the row height) governs where the footer sits.
+    // Sticky, viewport-high, and `self-start` so the footer stays visible.
     <aside
       className={cn(
         'sticky top-0 flex h-screen shrink-0 flex-col self-start overflow-y-auto border-r border-border bg-cream-mid pt-5 pb-4',
@@ -122,16 +70,19 @@ export function Sidebar({ counts = {}, collapsed = false, onCollapsedChange }: S
         )}
       >
         {collapsed ? (
-          <BrandMark />
+          // The favicon itself, so the collapsed rail matches the browser tab.
+          <span
+            className="inline-block text-ink [&_img]:block [&_svg]:block"
+            style={{ width: 28, height: 28 }}
+            role="img"
+            aria-label="strikethroo"
+          >
+            <img src="/favicon.svg" width={28} height={28} alt="" />
+          </span>
         ) : (
           <>
-            {/* THROUGHLINE WORDMARK — deliberate exception to the utility-first
-               Tailwind convention. The strikethrough must pierce the lowercase
-               x-height midline (~0.631em down with leading-none), NOT the em-box
-               center (top-1/2), or it floats above the `o`s. The em-based line
-               position/thickness/tracking are the exact values from the original
-               `.tl-mark` rule; keep them as arbitrary values — do not "simplify"
-               back to top-1/2 / h-px. */}
+            {/* The strike crosses the x-height midline (0.631em), not the em-box center; keep
+                these em values instead of top-1/2 or h-px. */}
             <span className="relative inline-block font-sans font-normal leading-none tracking-[-0.015em] after:pointer-events-none after:absolute after:inset-x-0 after:top-[0.631em] after:h-[0.058em] after:-translate-y-1/2 after:bg-current after:content-['']">
               strikethroo
             </span>

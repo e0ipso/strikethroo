@@ -1,10 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
 import SemVer from 'semver/classes/semver';
 import valid from 'semver/functions/valid';
 import prerelease from 'semver/functions/prerelease';
 import { normalizeSavedHarnesses } from '../../resolve-init-harnesses';
+import { execGit } from './git-utils';
+import { readTextOrNull } from './primitives';
 import { writeFileAtomicSync } from './safe-fs';
 
 declare const SKILL_RELEASE_VERSION: string;
@@ -44,29 +45,18 @@ export const LOCK_RELATIVE_PATH = path.join('runtime', 'update-check.lock');
 
 export type VersionDisposition = 'outdated' | 'current' | 'ahead' | 'unknown';
 
-/**
- * JSON stdout contract for `check-for-updates.cjs` (consumed by task 3 prompt work).
- *
- * Stable field names — do not rename without updating consumers.
- */
+/** JSON stdout contract for `check-for-updates.cjs`. Do not rename fields without updating consumers. */
 export interface UpdateCheckResult {
-  /** True when a parent may show an update notice this turn. */
   noticeEligible: boolean;
-  /** True when metadata lacks saved harnesses; parent should emit an agent prompt. */
+  /** Metadata lacks saved harnesses, so the parent should ask for them. */
   needsHarnessPrompt: boolean;
-  /** Locally defined copyable update command (never from release prose). */
+  /** Defined locally, never taken from release prose. */
   updateCommand: string;
-  /** Optional pre-interpolated notice sentence for the parent template. */
   notice?: string;
-  /** Latest stable release version from GitHub, or null when unknown. */
   latestRelease: string | null;
-  /** Workspace init version from `.init-metadata.json`, or null when absent. */
   workspaceVersion: string | null;
-  /** Running skill bundle version (esbuild define). */
   skillVersion: string;
-  /** Semver disposition for the workspace component. */
   workspaceDisposition: VersionDisposition;
-  /** Semver disposition for the skill component. */
   skillDisposition: VersionDisposition;
 }
 
@@ -132,34 +122,15 @@ const defaultFetchLatestRelease = async (): Promise<string | null> => {
   }
 };
 
-const defaultFindProjectRoot = (strikethrooRoot: string): string | null => {
-  try {
-    const output = execFileSync('git', ['-C', strikethrooRoot, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return output || null;
-  } catch {
-    return null;
-  }
-};
+const defaultFindProjectRoot = (strikethrooRoot: string): string | null =>
+  execGit(['-C', strikethrooRoot, 'rev-parse', '--show-toplevel']) || null;
 
-const defaultIsStatePathGitignored = (projectRoot: string, statePath: string): boolean => {
-  try {
-    execFileSync('git', ['check-ignore', '-q', '--', statePath], {
-      cwd: projectRoot,
-      stdio: 'ignore',
-    });
-    return true;
-  } catch {
-    return false;
-  }
-};
+const defaultIsStatePathGitignored = (projectRoot: string, statePath: string): boolean =>
+  execGit(['check-ignore', '-q', '--', statePath], { cwd: projectRoot }) !== null;
 
 const readJsonFile = <T>(filePath: string): T | null => {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
+    const parsed = JSON.parse(readTextOrNull(filePath) ?? 'null') as T;
     return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
@@ -174,12 +145,6 @@ const parseLock = (raw: string): LockPayload | null => {
   } catch {
     return null;
   }
-};
-
-const isLockStale = (lock: LockPayload, nowMs: number): boolean => {
-  const claimedAt = Date.parse(lock.claimedAt);
-  if (Number.isNaN(claimedAt)) return true;
-  return nowMs - claimedAt >= LOCK_STALE_MS;
 };
 
 const defaultTryAcquireLock = (lockPath: string, now: () => number): boolean => {
@@ -199,7 +164,7 @@ const defaultTryAcquireLock = (lockPath: string, now: () => number): boolean => 
     try {
       const lock = parseLock(fs.readFileSync(lockPath, 'utf8'));
       const stale = lock
-        ? isLockStale(lock, now())
+        ? intervalElapsed(lock.claimedAt, now(), LOCK_STALE_MS)
         : now() - fs.statSync(lockPath).mtimeMs >= LOCK_STALE_MS;
       if (!stale) return false;
       if (lock && Number.isInteger(lock.pid) && lock.pid > 0) {
@@ -231,7 +196,6 @@ const defaultWriteTextFile = (filePath: string, contents: string): boolean => {
   try {
     const dir = path.dirname(filePath);
     fs.mkdirSync(dir, { recursive: true });
-    // Exclusive random temp file, fsync, rename; never through a planted link.
     return !('error' in writeFileAtomicSync(dir, path.basename(filePath), contents));
   } catch {
     return false;
@@ -265,36 +229,22 @@ const intervalElapsed = (
   return Number.isNaN(last) || nowMs - last >= intervalMs;
 };
 
-const interpolateNoticeTemplate = (
-  template: string,
-  result: Omit<UpdateCheckResult, 'notice'>
-): string =>
-  template.replace(
-    /\{\{(updateCommand|latestRelease|workspaceVersion|skillVersion)\}\}/g,
-    (_, key: 'updateCommand' | 'latestRelease' | 'workspaceVersion' | 'skillVersion') =>
-      result[key] ?? 'unknown'
-  );
-
-const readNoticeTemplate = (
-  strikethrooRoot: string,
-  readTextFile: (filePath: string) => string | null
-): string => {
-  const workspaceTemplate = readTextFile(
-    path.join(strikethrooRoot, UPDATE_NOTICE_TEMPLATE_RELATIVE)
-  );
-  return workspaceTemplate?.trim() || BUNDLED_UPDATE_NOTICE_TEMPLATE;
-};
-
+/** The harness prompt notice is bundled; the plain notice prefers the workspace template. */
 const buildNotice = (
   strikethrooRoot: string,
   result: Omit<UpdateCheckResult, 'notice'>,
   readTextFile: (filePath: string) => string | null
 ): string | undefined => {
   if (!result.noticeEligible) return undefined;
-  if (result.needsHarnessPrompt) {
-    return interpolateNoticeTemplate(BUNDLED_HARNESS_UPDATE_NOTICE, result);
-  }
-  return interpolateNoticeTemplate(readNoticeTemplate(strikethrooRoot, readTextFile), result);
+  const template = result.needsHarnessPrompt
+    ? BUNDLED_HARNESS_UPDATE_NOTICE
+    : readTextFile(path.join(strikethrooRoot, UPDATE_NOTICE_TEMPLATE_RELATIVE))?.trim() ||
+      BUNDLED_UPDATE_NOTICE_TEMPLATE;
+  return template.replace(
+    /\{\{(updateCommand|latestRelease|workspaceVersion|skillVersion)\}\}/g,
+    (_, key: 'updateCommand' | 'latestRelease' | 'workspaceVersion' | 'skillVersion') =>
+      result[key] ?? 'unknown'
+  );
 };
 
 export const emptyUpdateCheckResult = (skillVersion: string): UpdateCheckResult => ({
@@ -332,14 +282,7 @@ export const createDefaultDependencies = (): UpdateCheckDependencies => {
     fetchLatestRelease: defaultFetchLatestRelease,
     isStatePathGitignored: defaultIsStatePathGitignored,
     findProjectRoot: defaultFindProjectRoot,
-    readTextFile: (filePath: string) => {
-      try {
-        if (!fs.existsSync(filePath)) return null;
-        return fs.readFileSync(filePath, 'utf8');
-      } catch {
-        return null;
-      }
-    },
+    readTextFile: readTextOrNull,
     writeTextFile: defaultWriteTextFile,
     tryAcquireLock: (lockPath: string) => defaultTryAcquireLock(lockPath, now),
     releaseLock: defaultReleaseLock,
@@ -374,6 +317,7 @@ export const checkForUpdates = async (
 
   try {
     let workingState = readJsonFile<UpdateCheckState>(statePath) ?? {};
+    const persist = (): boolean => deps.writeTextFile(statePath, JSON.stringify(workingState));
     let latestRelease = stableRelease(workingState.lastSuccessfulRelease);
 
     if (intervalElapsed(workingState.lastAttemptAt, nowMs, ATTEMPT_INTERVAL_MS)) {
@@ -383,9 +327,7 @@ export const checkForUpdates = async (
         lastAttemptFailed: true,
       };
       // Reserve the daily attempt before I/O, including crashes and write failures.
-      if (!deps.writeTextFile(statePath, JSON.stringify(workingState))) {
-        return unavailable;
-      }
+      if (!persist()) return unavailable;
       let fetched: string | null = null;
       try {
         fetched = stableRelease(await deps.fetchLatestRelease());
@@ -398,9 +340,7 @@ export const checkForUpdates = async (
         workingState.lastSuccessfulReleaseAt = new Date(nowMs).toISOString();
         latestRelease = fetched;
       }
-      if (!deps.writeTextFile(statePath, JSON.stringify(workingState))) {
-        return unavailable;
-      }
+      if (!persist()) return unavailable;
     }
 
     const workspaceDisposition = compareToRelease(workspaceVersion, latestRelease);
@@ -416,7 +356,7 @@ export const checkForUpdates = async (
         ...workingState,
         lastNoticeIssuedAt: new Date(nowMs).toISOString(),
       };
-      if (!deps.writeTextFile(statePath, JSON.stringify(workingState))) {
+      if (!persist()) {
         return {
           ...unavailable,
           latestRelease,

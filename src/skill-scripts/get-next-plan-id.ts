@@ -2,13 +2,7 @@ import { findStrikethrooRoot } from './shared/root';
 import { computeNextPlanId } from './shared/plan-scan';
 
 const main = (): void => {
-  const rootArg = process.argv[2];
-  let root: string | null;
-  if (rootArg) {
-    root = rootArg;
-  } else {
-    root = findStrikethrooRoot(process.cwd());
-  }
+  const root = process.argv[2] || findStrikethrooRoot(process.cwd());
   if (!root) {
     process.stderr.write(
       'No .ai/strikethroo root found. Run this from inside an initialized strikethroo workspace.\n'
@@ -22,5 +16,3 @@ const main = (): void => {
 if (require.main === module) {
   main();
 }
-
-export { main };

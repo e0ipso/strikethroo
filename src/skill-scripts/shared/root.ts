@@ -3,38 +3,35 @@ import * as path from 'path';
 
 declare const EXPECTED_WORKSPACE_SCHEMA_VERSION: number;
 
-// In the bundled .cjs, esbuild's `define` substitutes the identifier with an
-// integer literal. In direct TS execution (Vitest), the ambient declaration
-// has no runtime value; the `typeof` guard avoids a ReferenceError and falls
-// back to the current schema version used by source-level tests.
+// esbuild `define` substitutes this in bundles; under Vitest it is undefined.
 const EXPECTED_SCHEMA: number =
   typeof EXPECTED_WORKSPACE_SCHEMA_VERSION !== 'undefined' ? EXPECTED_WORKSPACE_SCHEMA_VERSION : 4;
 
-const isValidStrikethrooRoot = (strikethrooPath: string): boolean => {
+/**
+ * Structural checks only; the schema verdict belongs to `checkWorkspaceSchema`.
+ * `lstat`, so a symlinked workspace root is refused.
+ */
+export const isStrikethrooRootDir = (strikethrooPath: string, requireVersion = true): boolean => {
   try {
-    if (!fs.existsSync(strikethrooPath)) return false;
     if (!fs.lstatSync(strikethrooPath).isDirectory()) return false;
-
     const metadataPath = path.join(strikethrooPath, '.init-metadata.json');
-    if (!fs.existsSync(metadataPath)) return false;
-
-    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-    return metadata && typeof metadata === 'object' && 'version' in metadata;
-  } catch (_err) {
+    const metadata: unknown = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+    return (
+      typeof metadata === 'object' &&
+      metadata !== null &&
+      (!requireVersion || 'version' in metadata)
+    );
+  } catch {
     return false;
   }
 };
 
 const getStrikethrooAt = (directory: string): string | null => {
   const strikethrooPath = path.join(directory, '.ai', 'strikethroo');
-  return isValidStrikethrooRoot(strikethrooPath) ? strikethrooPath : null;
+  return isStrikethrooRootDir(strikethrooPath) ? strikethrooPath : null;
 };
 
-/**
- * The one workspace-schema gate. Every plan-resolution route reaches it, so the
- * verdict and the message are the same however a workspace was addressed.
- * Terminates the process on skew.
- */
+/** The one workspace-schema gate, reached by every plan-resolution route. Exits on skew. */
 export const checkWorkspaceSchema = (strikethrooRoot: string): void => {
   let metadata: { workspaceSchemaVersion?: unknown };
   try {

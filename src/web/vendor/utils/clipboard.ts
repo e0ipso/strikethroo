@@ -1,13 +1,6 @@
 /**
- * Clipboard helper shared across SPA screens.
- *
- * Prefers the async Clipboard API, which is only available in secure contexts
- * (HTTPS or `localhost`). Because `serve` hosts the SPA over plain HTTP, the
- * API is absent when the page is opened via a LAN IP, so we fall back to a
- * hidden-textarea `execCommand('copy')`. A single helper keeps this
- * feature-detection in one place so screens never touch `navigator` directly.
- *
- * Returns a promise that resolves `true` when the copy succeeded.
+ * The async Clipboard API exists only in secure contexts; `serve` runs over plain HTTP, so on a
+ * LAN address the hidden-textarea fallback is what works.
  */
 export const copyToClipboard = async (text: string): Promise<boolean> => {
   if (navigator.clipboard?.writeText) {
@@ -15,16 +8,12 @@ export const copyToClipboard = async (text: string): Promise<boolean> => {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fall through to the legacy path (e.g. permission denied).
+      // Permission denied: fall through to the legacy path.
     }
   }
   return legacyCopy(text);
 };
 
-/**
- * Synchronous clipboard write for insecure contexts: stage the text in an
- * off-screen textarea, select it, and ask the browser to copy the selection.
- */
 const legacyCopy = (text: string): boolean => {
   if (typeof document === 'undefined') return false;
 

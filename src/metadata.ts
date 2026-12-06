@@ -1,51 +1,29 @@
-/**
- * Metadata Management for Init Command
- *
- * This file handles hash calculation, metadata file operations,
- * and package version tracking for conflict detection
- */
+/** `.init-metadata.json` reads and writes, file hashing, and versions. */
 
 import * as crypto from 'crypto';
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import { FileSystemError, InitMetadata } from './types';
 import { readContainedFile, writeFileAtomic, SafeFsError } from './skill-scripts/shared/safe-fs';
+import { errorMessage } from './skill-scripts/shared/primitives';
 
 /**
- * Current workspace schema version baked into this CLI build.
- *
- * Bumped only when the `.ai/strikethroo/` workspace shape changes
- * incompatibly (renamed hook, new required template, restructured directory).
- * Skill bundles read this constant at build time to enforce a runtime
- * schema-mismatch check against the workspace they're invoked against.
+ * Bump only for an incompatible `.ai/strikethroo/` shape change. Skills bake it
+ * at build time to refuse a mismatched workspace.
  */
 export const CURRENT_WORKSPACE_SCHEMA_VERSION = 4;
 
-/**
- * Calculate SHA-256 hash of a file
- * @param filePath - Absolute path to the file
- * @returns SHA-256 hash as hex string
- */
 export async function calculateFileHash(filePath: string): Promise<string> {
-  const hash = crypto.createHash('sha256');
-  const stream = fs.createReadStream(filePath);
-
-  return new Promise((resolve, reject) => {
-    stream.on('data', data => hash.update(data));
-    stream.on('end', () => resolve(hash.digest('hex')));
-    stream.on('error', err => reject(err));
-  });
+  return crypto
+    .createHash('sha256')
+    .update(await fs.readFile(filePath))
+    .digest('hex');
 }
 
 /**
- * Refuse a metadata path whose file, or either parent below the project
- * (`.ai/strikethroo` and `.ai`), is a symbolic link.
- *
- * The containment helper canonicalizes its root, so a link at or above the
- * root would be followed silently; those two parents are checked here. The
- * check runs before any read or write so a linked workspace fails before a
- * single template is copied through it. Missing entries are fine: they are
- * what a first-time init looks like.
+ * Refuse a link at the metadata file, `.ai/strikethroo`, or `.ai`. The
+ * containment helper canonicalizes its root, so it would follow a link at or
+ * above the root silently. Missing entries are a first-time init.
  */
 async function assertMetadataPathUnlinked(metadataPath: string): Promise<void> {
   const workspaceDir = path.dirname(metadataPath);
@@ -61,9 +39,7 @@ async function assertMetadataPathUnlinked(metadataPath: string): Promise<void> {
     } catch (error) {
       const code = (error as { code?: string }).code;
       if (code === 'ENOENT' || code === 'ENOTDIR') return;
-      throw new FileSystemError(
-        `Cannot inspect ${candidate}: ${error instanceof Error ? error.message : String(error)}`
-      );
+      throw new FileSystemError(`Cannot inspect ${candidate}: ${errorMessage(error)}`);
     }
     if (stats.isSymbolicLink()) {
       throw new FileSystemError(
@@ -90,14 +66,10 @@ function describeRefusal(metadataPath: string, refusal: SafeFsError): string {
 }
 
 /**
- * Load metadata from .init-metadata.json file
- * @param metadataPath - Absolute path to metadata file
- * @returns InitMetadata object, or null when the file is absent or its JSON is
- *   not usable metadata. The caller decides what null means: a first install
- *   when the workspace holds nothing, an untrusted baseline when it does
- * @throws FileSystemError when the file or a workspace parent is a symbolic
- *   link or otherwise not a regular entry; this is never treated as first-time
- *   init, so a link cannot bypass conflict protection
+ * @returns null when the file is absent or not usable metadata; the caller
+ *   decides whether that is a first install or an untrusted baseline
+ * @throws FileSystemError for a link or non-regular entry, so a link can never
+ *   pass as a first install and bypass conflict protection
  */
 export async function loadMetadata(metadataPath: string): Promise<InitMetadata | null> {
   await assertMetadataPathUnlinked(metadataPath);
@@ -110,35 +82,18 @@ export async function loadMetadata(metadataPath: string): Promise<InitMetadata |
 
   try {
     const metadata = JSON.parse(read.content) as InitMetadata;
-
-    // Validate metadata structure
-    if (!metadata.version || !metadata.timestamp || !metadata.files) {
-      return null;
-    }
-
-    // Backfill workspaceSchemaVersion for older workspaces missing the field
+    if (!metadata.version || !metadata.timestamp || !metadata.files) return null;
+    // Workspaces older than the field are schema version 1.
     if (typeof metadata.workspaceSchemaVersion !== 'number') {
       metadata.workspaceSchemaVersion = 1;
     }
-
     return metadata;
   } catch {
-    // Corrupted or invalid JSON is unusable metadata; the caller decides what that means
     return null;
   }
 }
 
-/**
- * Save metadata to .init-metadata.json file
- *
- * Writes atomically through the containment helper with the workspace
- * directory as the root: an exclusive random temp file renamed over the
- * target, never through a link.
- *
- * @param metadataPath - Absolute path to metadata file
- * @param metadata - InitMetadata object to save
- * @throws FileSystemError when the path is a link or the write is refused
- */
+/** Atomic write inside the workspace directory, never through a link. */
 export async function saveMetadata(metadataPath: string, metadata: InitMetadata): Promise<void> {
   await assertMetadataPathUnlinked(metadataPath);
   const workspaceDir = path.dirname(metadataPath);
@@ -154,13 +109,6 @@ export async function saveMetadata(metadataPath: string, metadata: InitMetadata)
   }
 }
 
-/**
- * Get the current package version from package.json
- * @returns Version string (e.g., "1.12.0")
- */
 export function getPackageVersion(): string {
-  // Read package.json from the package root (one level up from dist/)
-  const packageJsonPath = path.join(__dirname, '..', 'package.json');
-  const packageJson = require(packageJsonPath);
-  return packageJson.version;
+  return require(path.join(__dirname, '..', 'package.json')).version;
 }

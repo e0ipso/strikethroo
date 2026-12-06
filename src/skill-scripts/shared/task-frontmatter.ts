@@ -1,33 +1,17 @@
 import * as yaml from 'js-yaml';
+import { isPlainRecord } from './primitives';
 
-/**
- * Result of reading a task document's leading frontmatter block.
- *
- * - `none`: the document has no frontmatter block at all.
- * - `data`: the block parsed as a YAML mapping.
- * - `invalid`: the block exists but was rejected; `reason` says why.
- */
 export type FrontmatterResult =
   | { kind: 'none' }
   | { kind: 'data'; data: Record<string, unknown> }
   | { kind: 'invalid'; reason: string };
 
-/** Upper bound on the frontmatter block, checked before any parsing. */
+/** Checked before any parsing. */
 export const MAX_FRONTMATTER_BYTES = 64 * 1024;
 
-// The opening fence: `---`, then anything up to the line ending. Whatever
-// follows the dashes is captured so a language tag (`---js`) can be refused.
+// The rest of the opening line is captured so a language tag (`---js`) can be refused.
 const OPENING_FENCE = /^---([^\r\n]*)\r?\n/;
-// A closing fence is a line that is exactly `---` or `...`, optionally
-// followed by horizontal whitespace, terminated by a line ending or the end
-// of the document.
 const CLOSING_FENCE = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m;
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> => {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 
 export const hasYamlContent = (block: string): boolean =>
   block.split(/\r?\n/).some(line => {
@@ -67,7 +51,7 @@ export const splitFrontmatter = (markdown: string): FrontmatterBlock => {
   };
 };
 
-/** Parse YAML data once. Callers decide whether malformed or absent metadata blocks their work. */
+/** Callers decide whether malformed or absent metadata blocks their work. */
 export const readYamlFrontmatter = (markdown: string): FrontmatterResult => {
   const block = splitFrontmatter(markdown);
   if (block.kind !== 'block') return block;
@@ -91,7 +75,7 @@ export const readYamlFrontmatter = (markdown: string): FrontmatterResult => {
       }`,
     };
   }
-  if (!isPlainObject(parsed)) {
+  if (!isPlainRecord(parsed)) {
     return { kind: 'invalid', reason: 'Frontmatter must be a YAML mapping.' };
   }
   return { kind: 'data', data: parsed };

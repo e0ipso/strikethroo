@@ -1,13 +1,6 @@
-/**
- * The two recoverable-state banners both config editors render under their
- * header: a disk-change conflict with its confirmed discard, and a failed
- * background re-read. Presentational; the editors own the state transitions.
- */
-
 import { useState } from 'react';
 import { Button, Modal } from '../components/primitives';
 
-/** Shared banner geometry/type; the conflict variant adds the accent surface. */
 const BANNER =
   'flex flex-wrap items-center gap-3 border-b border-border px-7 py-3 font-sans text-sm';
 
@@ -18,7 +11,6 @@ export function DiskConflictBanner({
   onKeep,
 }: {
   fileLabel: string;
-  /** False when the disk version cannot be shown in this editor. */
   canLoad: boolean;
   onLoad: () => void;
   onKeep: () => void;
@@ -75,7 +67,6 @@ export function DiskConflictBanner({
   );
 }
 
-/** A background re-read failed; the draft is kept and the next good read clears this. */
 export function RefreshErrorBanner({ error }: { error: Error }) {
   return (
     <div data-testid="config-read-error" role="alert" className={`${BANNER} text-ink-2`}>

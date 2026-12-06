@@ -2,24 +2,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
- * The one answer to "is this an executable we can launch": shared by the
- * dispatch existence check, the readiness cache identity, and the review gate's
- * `xmllint` probe, so the three cannot disagree about what counts.
- *
- * A reference carrying a path separator is tested as that one path. A bare name
- * is looked up in each non-empty `PATH` entry, trying the bare name and then
- * every `PATHEXT` suffix on win32. A candidate counts only when it is a regular
- * file that passes `X_OK`, or `F_OK` on win32 where the execute bit means
- * nothing. The returned path is canonical (`realpath`) because the availability
- * cache keys on it.
- *
- * `src/serve/self-review.ts` keeps its own presence-only scan on purpose; see
- * its module comment.
+ * The one answer to "can we launch this", shared by dispatch, the readiness
+ * cache, and the review gate's `xmllint` check. A regular file passing `X_OK`
+ * (`F_OK` on win32). The path is canonical because the availability cache keys
+ * on it. `src/serve/self-review.ts` keeps its own presence-only scan on purpose.
  */
 export interface ExecutableResolutionEnvironment {
-  /** Defaults to `process.env`; tests pass a fixture instead of mutating it. */
   env?: Readonly<Record<string, string | undefined>>;
-  /** Defaults to `process.platform`; selects the suffix list and permission rule. */
   platform?: typeof process.platform;
 }
 
@@ -27,7 +16,6 @@ const DEFAULT_PATHEXT = '.EXE;.CMD;.BAT;.COM';
 
 const hasPathSeparator = (executable: string): boolean => /[\\/]/.test(executable);
 
-/** The resolved canonical path of an executable, or null when it does not resolve. */
 export const resolveExecutablePath = (
   executable: string,
   environment: ExecutableResolutionEnvironment = {}
@@ -56,7 +44,6 @@ export const resolveExecutablePath = (
   return null;
 };
 
-/** Convenience predicate over {@link resolveExecutablePath}. */
 export const executableResolves = (
   executable: string,
   environment?: ExecutableResolutionEnvironment

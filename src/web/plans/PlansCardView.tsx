@@ -1,32 +1,10 @@
-/**
- * Plans Cards view (Plan 86, Task 003).
- *
- * Ports the design's `PlansCardView` responsive card grid onto the vendored
- * `cards`/`card` classes and the Task 001 derived data. Each card shows
- * `plan · id`, title, summary, progress dots (via `progressDots`), a
- * `done/total · N phase(s)` line, a footer date, and a Review action for
- * drafted plans. Cards with no tasks show the "no tasks generated yet"
- * affordance. With no plans at all, a centered empty-state message replaces
- * the grid (mirroring the Board view's per-column "empty" affordance and the
- * Archive screen's empty state). View switching / Chrome belong to the Task
- * 006 route container.
- */
-
-import { Button, Chip, StatusPill } from '../components/primitives';
+import { Chip, StatusPill } from '../components/primitives';
 import { useNavigate } from '../router';
 import { cn } from '../vendor/utils/cn';
-import { progressDots, planMdPath, type PlanView } from './derive';
+import { progressDots, type PlanView } from './derive';
+import { PlanCardAction, type PlanActionHandlers } from './modals';
 
-export interface PlansCardViewProps {
-  plans: PlanView[];
-  /** Opens the Review command-hint modal; omitted on a read-only server. */
-  openReview?: (path: string) => void;
-  /** Opens the archive-confirmation modal; omitted on a read-only server. */
-  openArchive?: (name: string, id: number, title: string) => void;
-}
-
-/** The Cards (grid) view of the active plans. */
-export function PlansCardView({ plans, openReview, openArchive }: PlansCardViewProps) {
+export function PlansCardView({ plans, ...handlers }: PlanActionHandlers & { plans: PlanView[] }) {
   const navigate = useNavigate();
 
   if (plans.length === 0) {
@@ -102,40 +80,15 @@ export function PlansCardView({ plans, openReview, openArchive }: PlansCardViewP
             )}
 
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-border-soft pt-3 font-mono text-xs text-ink-3">
-              <span>
-                {card.completedAt ? `done ${card.completedAt}` : `created ${card.created}`}
-              </span>
+              <span>created {card.created}</span>
             </div>
 
-            {card.state === 'drafted' && openReview && (
-              <div className="mt-2.5 flex justify-end">
-                <span
-                  onClick={e => {
-                    e.stopPropagation();
-                    openReview(planMdPath(card));
-                  }}
-                >
-                  <Button kind="outline" size="sm" icon="review">
-                    Review in self-review
-                  </Button>
-                </span>
-              </div>
-            )}
-
-            {card.state === 'done' && openArchive && (
-              <div className="mt-2.5 flex justify-end">
-                <span
-                  onClick={e => {
-                    e.stopPropagation();
-                    openArchive(card.name, card.id, card.title);
-                  }}
-                >
-                  <Button kind="outline" size="sm" icon="archive">
-                    Archive
-                  </Button>
-                </span>
-              </div>
-            )}
+            <PlanCardAction
+              plan={card}
+              reviewLabel="Review in self-review"
+              className="mt-2.5 flex justify-end"
+              {...handlers}
+            />
           </div>
         );
       })}

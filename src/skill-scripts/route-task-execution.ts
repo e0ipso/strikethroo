@@ -10,29 +10,15 @@ import {
   validateAssignments,
   writeExecutionProfileFrontmatter,
 } from './shared/execution-routing';
+import { emitJsonLine as emit, errorMessage } from './shared/primitives';
 
 /**
- * Deterministic half of execution routing, invoked by the task-generation
- * skills after the LLM classifies every generated task into a configured
- * profile.
- *
- *   route-task-execution.cjs profiles <plan-id>
- *     Prints the configured profiles (names + LLM-facing descriptions) for
- *     in-context classification, or no-config/disabled when routing is off.
- *
- *   route-task-execution.cjs apply <plan-id> <assignment-json-file>
- *     Validates the task-to-profile mapping and writes the durable
- *     `execution_profile` frontmatter into every task. All-or-nothing: any failure aborts
- *     before or rolls back after writing.
- *
- * Exit codes: 0 success (including no-config/disabled), 1 routing/validation
- * failure, 2 usage/infrastructure failure. Always emits one JSON line.
+ * `profiles <plan-id>` prints the configured profiles for the LLM to classify
+ * tasks into. `apply <plan-id> <assignment-json-file>` writes `execution_profile`
+ * into every task, all-or-nothing. Always one JSON line. Exit 0 success
+ * (including no-config/disabled), 1 routing/validation failure, 2 usage or
+ * infrastructure failure.
  */
-
-const emit = (result: object, exitCode: number): never => {
-  process.stdout.write(`${JSON.stringify(result)}\n`);
-  process.exit(exitCode);
-};
 
 const usage = (): never =>
   emit(
@@ -70,20 +56,19 @@ const readTaskDocuments = (
     .map(e => e.name)
     .sort();
   for (const name of taskFiles) {
-    const entry = { name };
-    const file = path.join(tasksDir, entry.name);
+    const file = path.join(tasksDir, name);
     const content = fs.readFileSync(file, 'utf8');
     const id = extractPlanId(content, file);
     if (id === null) {
-      errors.push(`task file ${entry.name} has no integer id in its frontmatter.`);
+      errors.push(`task file ${name} has no integer id in its frontmatter.`);
       continue;
     }
     const duplicate = seen.get(id);
     if (duplicate !== undefined) {
-      errors.push(`task id ${id} appears in both ${duplicate} and ${entry.name}.`);
+      errors.push(`task id ${id} appears in both ${duplicate} and ${name}.`);
       continue;
     }
-    seen.set(id, entry.name);
+    seen.set(id, name);
     tasks.push({ id, file, content });
   }
   if (tasks.length === 0) errors.push('plan has no task files to route.');
@@ -95,10 +80,9 @@ const main = (): void => {
   const [mode, planIdArg, ...rest] = process.argv.slice(2);
   if ((mode !== 'profiles' && mode !== 'apply') || !planIdArg) usage();
 
-  const resolved = resolvePlan(planIdArg as string);
+  const resolved = resolvePlan(planIdArg!);
   if (!resolved) {
     emit({ kind: 'infrastructure-failure', detail: `plan "${planIdArg}" did not resolve.` }, 2);
-    return;
   }
 
   const configResult = loadRoutingConfig(resolved.strikethrooRoot, SUPPORTED_HARNESSES);
@@ -106,10 +90,8 @@ const main = (): void => {
     emit({ kind: 'invalid-config', errors: configResult.errors }, 1);
   }
   if (configResult.kind !== 'config') {
-    // Absent or empty configuration: routing is off, generation continues
-    // without execution metadata (the pre-routing contract).
+    // Routing is off: generation continues without execution metadata.
     emit({ kind: configResult.kind }, 0);
-    return;
   }
   const config = configResult.config;
 
@@ -134,23 +116,19 @@ const main = (): void => {
   const documents = readTaskDocuments(resolved.planDir);
   if (documents.kind === 'invalid') {
     emit({ kind: 'invalid-tasks', errors: documents.errors }, 1);
-    return;
   }
 
   let rawMap: unknown;
   try {
-    rawMap = JSON.parse(fs.readFileSync(assignmentFile as string, 'utf8'));
+    rawMap = JSON.parse(fs.readFileSync(assignmentFile!, 'utf8'));
   } catch (error) {
     emit(
       {
         kind: 'invalid-assignments',
-        errors: [
-          `could not read assignment map: ${error instanceof Error ? error.message : String(error)}`,
-        ],
+        errors: [`could not read assignment map: ${errorMessage(error)}`],
       },
       1
     );
-    return;
   }
 
   const assignmentResult = validateAssignments(
@@ -160,7 +138,6 @@ const main = (): void => {
   );
   if (assignmentResult.kind === 'invalid') {
     emit({ kind: 'invalid-assignments', errors: assignmentResult.errors }, 1);
-    return;
   }
 
   // Stage and verify every mutation in memory before any file is touched.
@@ -169,7 +146,6 @@ const main = (): void => {
     const profile = assignmentResult.assignments.get(task.id);
     if (!isExecutionProfileName(profile)) {
       emit({ kind: 'routing-failure', detail: `no profile assigned for task ${task.id}.` }, 1);
-      return;
     }
     let next: string;
     try {
@@ -178,26 +154,21 @@ const main = (): void => {
       emit(
         {
           kind: 'routing-failure',
-          detail: `task ${task.id} (${path.basename(task.file)}): ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          detail: `task ${task.id} (${path.basename(task.file)}): ${errorMessage(error)}`,
         },
         1
       );
-      return;
     }
     if (!next.includes(`execution_profile: ${JSON.stringify(profile)}`)) {
       emit(
         { kind: 'routing-failure', detail: `task ${task.id} would not verify after routing.` },
         1
       );
-      return;
     }
     staged.push({ task, next, profile });
   }
 
-  // Write all staged documents; restore originals on any mid-flight failure
-  // so a partial routing run never survives.
+  // Restore originals on any mid-flight failure so a partial routing run never survives.
   const written: TaskDocument[] = [];
   try {
     for (const { task, next } of staged) {
@@ -221,13 +192,10 @@ const main = (): void => {
     emit(
       {
         kind: 'infrastructure-failure',
-        detail: `routing aborted and rolled back: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        detail: `routing aborted and rolled back: ${errorMessage(error)}`,
       },
       2
     );
-    return;
   }
 
   emit(
@@ -249,7 +217,7 @@ try {
   emit(
     {
       kind: 'infrastructure-failure',
-      detail: `execution routing failed: ${error instanceof Error ? error.message : String(error)}`,
+      detail: `execution routing failed: ${errorMessage(error)}`,
     },
     2
   );

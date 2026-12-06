@@ -1,9 +1,4 @@
-/**
- * Main Init Command Implementation
- *
- * This file contains the implementation of the init command
- * Handles initialization of new Strikethroo projects
- */
+/** Init command: creates or refreshes the `.ai/strikethroo/` workspace. */
 
 import * as fs from 'fs-extra';
 import * as path from 'path';
@@ -17,6 +12,7 @@ import {
   Harness,
   FileSystemError,
 } from './types';
+import { DIVIDER, formatSectionHeader, toError } from './cli-output';
 import { ensureContainedDirectory } from './skill-scripts/shared/safe-fs';
 import { resolveInitHarnesses } from './resolve-init-harnesses';
 import {
@@ -26,210 +22,111 @@ import {
   getPackageVersion,
   CURRENT_WORKSPACE_SCHEMA_VERSION,
 } from './metadata';
-import { classifyRefresh, detectConflicts, getConfigFiles, RefreshKind } from './conflict-detector';
-import { hashContent, ManagedFile, replaceManagedFile } from './managed-files';
+import {
+  classifyRefresh,
+  detectConflicts,
+  listFiles,
+  planConfigRefresh,
+  PlannedRefresh,
+} from './conflict-detector';
+import {
+  describeContainmentRefusal,
+  hashContent,
+  ManagedFile,
+  replaceManagedFile,
+} from './managed-files';
 import { promptForConflicts, showReplacedLocalChangesDiff } from './prompts';
-import { prepareProfileImport, PreparedProfileImport, ProfileManifest } from './profiles';
+import { prepareProfileImport, PreparedProfileImport } from './profiles';
 import { toTerminalText } from './skill-scripts/shared/terminal-text';
 
-// Visual formatting constants
-const TERM_WIDTH = 80;
-const DIVIDER = '─'.repeat(TERM_WIDTH);
-
 /**
- * Template-side name of the workspace ignore file, and the name it lands under.
- *
- * The file cannot ship under its final name: npm mangles `.gitignore` at both
- * ends of the pipe. npm-packlist reads one as ignore rules and drops it from
- * the tarball, and any that survives packing is renamed to `.npmignore` on
- * extract. A workspace installed from npm therefore got no ignore file at all,
- * and its machine-generated dispatch cache showed up as untracked content —
- * including inside the code review gate's diff, which only excludes paths git
- * already ignores. Shipping under a neutral name and renaming at copy time is
- * the only delivery that behaves the same from the package and from a checkout.
+ * npm drops a packed `.gitignore` and renames a surviving one to `.npmignore`,
+ * so the template ships as `gitignore` and is renamed at copy time.
  */
 const WORKSPACE_IGNORE_TEMPLATE = 'gitignore';
-const WORKSPACE_IGNORE_FILE = '.gitignore';
+const WORKSPACE_IGNORE_MANAGED_PATH = path.join('.ai', 'strikethroo', '.gitignore');
 
-/**
- * Format a section header with cyan styling
- */
-function formatSectionHeader(title: string): string {
-  return `\n${chalk.cyan.bold(title)}\n${chalk.cyan(DIVIDER)}\n`;
-}
+const SHIPPED_TEMPLATE_DIR = path.join(__dirname, '..', 'templates', 'strikethroo');
 
-/**
- * Get the absolute path to a template file
- */
-function getTemplatePath(templateFile: string): string {
-  return path.join(__dirname, '..', 'templates', templateFile);
-}
-
-/**
- * Resolve path segments relative to a base directory with cross-platform compatibility
- */
-function resolvePath(baseDir: string | undefined, ...segments: string[]): string {
-  const base = baseDir || '.';
-  const validSegments = segments.filter(
-    segment => segment !== null && segment !== undefined && segment !== ''
-  );
-  return path.resolve(base, ...validSegments);
-}
-
-/**
- * Create `dir` below `projectRoot` without following a link at any level, so a
- * planted `.ai/strikethroo/config` or `config/hooks` link cannot carry a
- * template write out of the project.
- */
+/** Never follows a link, so a planted `config` or `config/hooks` link cannot carry a write out. */
 function ensureProjectDirectory(projectRoot: string, dir: string): void {
   const ensured = ensureContainedDirectory(projectRoot, dir);
   if ('error' in ensured) {
-    const reason =
-      ensured.error === 'symlink'
-        ? 'it or a parent directory is a symbolic link, which cannot be trusted.'
-        : ensured.message;
     throw new FileSystemError(
-      `Cannot write into ${dir}: ${reason} Replace it with a regular directory and re-run the ` +
-        'command.'
+      `Cannot write into ${dir}: ${describeContainmentRefusal(ensured)} Replace it with a ` +
+        'regular directory and re-run the command.'
     );
   }
 }
 
-/**
- * Collect all file paths under a directory, sorted alphabetically
- */
 async function collectFiles(dir: string): Promise<string[]> {
-  const files: string[] = [];
-  if (!(await exists(dir))) return files;
-
-  async function walk(current: string): Promise<void> {
-    const entries = await fs.readdir(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        await walk(fullPath);
-      } else if (entry.isFile() && entry.name !== '.init-metadata.json') {
-        files.push(fullPath);
-      }
-    }
-  }
-
-  await walk(dir);
-  return files.sort();
+  return (await listFiles(dir)).filter(file => path.basename(file) !== '.init-metadata.json');
 }
 
-/**
- * Check if a file or directory exists
- */
-async function exists(filepath: string): Promise<boolean> {
-  try {
-    await fs.access(filepath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Initialize a new Strikethroo project
- *
- * Creates or refreshes the shared `.ai/strikethroo/` workspace from the bundled
- * templates and records the validated harness selection in its metadata.
- *
- * @param options - Initialization options containing harness selection
- * @returns CommandResult indicating success or failure with details
- */
+/** Create or refresh `.ai/strikethroo/` from the bundled templates. */
 export async function init(options: InitOptions): Promise<CommandResult> {
   let preparedProfile: PreparedProfileImport | undefined;
   try {
-    // Determine base directory
-    const baseDir = options.destinationDirectory || '.';
-    const resolvedBaseDir = resolvePath(baseDir);
-    const metadataPath = resolvePath(baseDir, '.ai/strikethroo/.init-metadata.json');
+    const projectRoot = path.resolve(options.destinationDirectory || '.');
+    const workspaceDir = path.join(projectRoot, '.ai', 'strikethroo');
 
-    // Resolve the conflict policy and harnesses before any destination mutation
+    // Everything that can fail on input, including the profile import, runs before any write.
     const conflictPolicy = resolveConflictPolicy(options);
-    const existingMetadata = await loadMetadata(metadataPath);
+    const existingMetadata = await loadMetadata(path.join(workspaceDir, '.init-metadata.json'));
     const { harnesses } = resolveInitHarnesses({
       explicit: options.harnesses,
       saved: existingMetadata?.harnesses,
     });
 
-    // Prepare the strikethroo profile import (resolve/clone/validate/stage)
-    // BEFORE any destination mutation, so a failed import leaves the
-    // destination untouched.
     if (options.profile) {
-      preparedProfile = await prepareProfileImport(options.profile, getTemplatePath('strikethroo'));
+      preparedProfile = await prepareProfileImport(options.profile, SHIPPED_TEMPLATE_DIR);
     }
 
-    // ========== HEADER SECTION ==========
     const isUpdate = options.mode === 'update';
     if (!isUpdate) {
       console.log(chalk.bold.white('\nStrikethroo Initialization'));
       console.log(chalk.gray(DIVIDER));
     }
 
-    // ========== CONFIGURATION SECTION ==========
     console.log(formatSectionHeader('Configuration'));
-    console.log(`  ${chalk.cyan('●')} Target Directory: ${resolvedBaseDir}`);
+    console.log(`  ${chalk.cyan('●')} Target Directory: ${projectRoot}`);
     console.log(`  ${chalk.cyan('●')} Harnesses: ${harnesses.join(', ')}`);
 
-    // ========== STRIKETHROO PROFILE SECTION (only when importing one) ==========
     if (preparedProfile) {
-      displayProfileSection(preparedProfile.manifest, preparedProfile.source);
+      displayProfileSection(preparedProfile);
     }
 
-    // ========== SETUP PROGRESS SECTION ==========
     console.log(formatSectionHeader('Setup Progress'));
-
-    // Create .ai/strikethroo structure
     console.log(`  ${chalk.green('✓')} Creating .ai/strikethroo directory structure`);
-    // The destination itself is the containment root, so it is created plainly;
-    // everything below it is created through the contained helper.
-    await fs.ensureDir(resolvePath(baseDir));
+    // The destination is the containment root, so only it is created plainly.
+    await fs.ensureDir(projectRoot);
     for (const dir of ['plans', 'archive', 'config/hooks']) {
-      ensureProjectDirectory(resolvePath(baseDir), resolvePath(baseDir, '.ai/strikethroo', dir));
+      ensureProjectDirectory(projectRoot, path.join(workspaceDir, dir));
     }
 
-    // Refresh .ai/strikethroo with conflict detection
     console.log(`  ${chalk.green('✓')} Copying common template files`);
-    await refreshWorkspace(baseDir, conflictPolicy, {
-      sourceDir: preparedProfile?.stagingDir ?? getTemplatePath('strikethroo'),
-      importedProfile: preparedProfile && {
-        name: preparedProfile.manifest.name,
-        source: preparedProfile.source,
-        configFiles: preparedProfile.configFiles,
-      },
-    });
+    await refreshWorkspace(
+      projectRoot,
+      conflictPolicy,
+      harnesses,
+      preparedProfile,
+      existingMetadata
+    );
 
-    // Persist harness selection only after successful setup
-    await recordHarnessSelection(metadataPath, harnesses);
-
-    // ========== CREATED FILES SECTION ==========
     console.log(formatSectionHeader('Created Files'));
-
-    // Common configuration files (dynamically listed)
     console.log(chalk.cyan('  Common Configuration:'));
-    const commonFiles = await collectFiles(resolvePath(baseDir, '.ai/strikethroo'));
-    for (const file of commonFiles) {
+    for (const file of await collectFiles(workspaceDir)) {
       console.log(`    ${chalk.blue('●')} ${file}`);
     }
 
-    // ========== FOOTER SECTION ==========
     if (!isUpdate) {
       console.log(`\n${chalk.green('✓')} Strikethroo initialized successfully!`);
       console.log(chalk.gray(DIVIDER));
-
-      // Post-init nudge directing users to install the task skills
       console.log(
         '\nNext: run `npx skills add e0ipso/strikethroo` to install the task skills for your harness(es).'
       );
-
-      // Add documentation link
       console.log(`\n  📚 Documentation: ${chalk.cyan('https://strikethroo.canpicasoft.com')}\n`);
-
-      // Show suggested workflow help text
-      await displayWorkflowHelp();
+      displayWorkflowHelp();
     }
 
     return {
@@ -243,26 +140,13 @@ export async function init(options: InitOptions): Promise<CommandResult> {
     const errorMessage =
       error instanceof Error ? error.message : 'Initialization failed with unknown error';
     console.error(chalk.red(`\n✗ Initialization failed: ${errorMessage}\n`));
-
-    return {
-      success: false,
-      message: errorMessage,
-      error: error instanceof Error ? error : new Error(String(error)),
-    };
+    return { success: false, message: errorMessage, error: toError(error) };
   } finally {
-    // Remove the profile staging temp dirs once the copy machinery is done,
-    // on success and failure alike (cleanup is idempotent).
-    if (preparedProfile) {
-      await preparedProfile.cleanup();
-    }
+    await preparedProfile?.cleanup();
   }
 }
 
-/**
- * Print the strikethroo profile section: identity, hard prerequisites
- * (emphasized — never probed or installed), and soft pairings
- */
-function displayProfileSection(manifest: ProfileManifest, source: string): void {
+function displayProfileSection({ manifest, source }: PreparedProfileImport): void {
   // Every manifest string comes from the profile, possibly a remote one.
   const t = toTerminalText;
   console.log(formatSectionHeader('Strikethroo Profile'));
@@ -289,59 +173,11 @@ function displayProfileSection(manifest: ProfileManifest, source: string): void 
   }
 }
 
-/**
- * Record the successfully installed harness selection in metadata.
- */
-async function recordHarnessSelection(metadataPath: string, harnesses: Harness[]): Promise<void> {
-  const metadata = await loadMetadata(metadataPath);
-  if (!metadata) {
-    throw new Error(
-      `Cannot record harness selection: metadata file missing or invalid at ${metadataPath}`
-    );
-  }
-  metadata.harnesses = harnesses;
-  await saveMetadata(metadataPath, metadata);
-}
+type RefreshOutcome = ReturnType<typeof classifyRefresh> & { relativePath: string };
 
-/** What a refresh did with one incoming `config/` path, and the hash it records. */
-interface RefreshOutcome {
-  relativePath: string;
-  kind: RefreshKind;
-  hash: string | undefined;
-}
-
-/** A profile imported by this refresh. */
-interface ImportedProfile {
-  name: string;
-  source: string;
-  /** `config/` paths the profile package supplies. */
-  configFiles: string[];
-}
-
-/** What one workspace refresh writes besides the shipped `config/` tree. */
-interface WorkspaceRefreshInput {
-  /**
-   * Source template tree: the shipped `templates/strikethroo/` path, or a
-   * profile staging tree.
-   */
-  sourceDir: string;
-  importedProfile?: ImportedProfile;
-}
-
-/** Project-relative path of the workspace ignore file in `managedFiles`. */
-const WORKSPACE_IGNORE_MANAGED_PATH = path.join('.ai', 'strikethroo', WORKSPACE_IGNORE_FILE);
-
-/**
- * How a refresh settles a conflicting file: ask the user, overwrite it with
- * the incoming version (`--force`), or keep the local copy (`--ignore`).
- */
+/** How a conflict is settled: ask, `--force`, or `--ignore`. */
 type ConflictPolicy = 'prompt' | 'overwrite' | 'keep';
 
-/**
- * Map the `--force` and `--ignore` flags to one conflict policy.
- *
- * @throws Error when both flags are set
- */
 function resolveConflictPolicy(options: Pick<InitOptions, 'force' | 'ignore'>): ConflictPolicy {
   if (options.force && options.ignore) {
     throw new Error('--force and --ignore cannot be used together.');
@@ -351,48 +187,30 @@ function resolveConflictPolicy(options: Pick<InitOptions, 'force' | 'ignore'>): 
   return 'prompt';
 }
 
-/** Whether an answer authorizes replacing the file. */
-function isOverwrite(resolution: ConflictResolution | undefined): boolean {
-  return resolution === 'overwrite' || resolution === 'overwrite-all';
-}
-
 /**
- * Refresh the workspace templates and the workspace `.gitignore`.
+ * Refresh the templates and the workspace `.gitignore`, then write metadata.
+ * All conflicts go to one prompt before any write, so a session that cannot
+ * prompt fails with nothing written. Metadata is written last, so a failed
+ * write leaves the previous metadata in place. See kenkeep
+ * `cli/practice-init-refresh-kept-file-keeps-its-old-baseline`.
  *
- * Every `config/` path gets its own outcome, so one conflict
- * never stops another file from being installed, refreshed, or restored. All
- * conflicts are collected first and asked about in one prompt, so a session
- * that cannot prompt fails before anything is written. Missing or unusable
- * metadata is not a first install: every existing destination is then
- * untracked, and each one that differs from its incoming file needs a
- * decision. The `overwrite` and `keep` policies skip the question and settle
- * every conflict the same way; `keep` still lists the files it kept.
- *
- * Two rules sit on top of the conflict check:
- * - Files the recorded profile supplied are asked about, never refreshed
- *   silently, on a refresh that does not import a profile.
- * - The workspace `.gitignore` is always replaced, and local changes it had
- *   are shown as a diff.
- *
- * Files are written first and the metadata last; a failed write throws before
- * `saveMetadata` runs, leaving the previous metadata in place.
+ * @param profile - The profile this refresh imports; its staging tree is the source
  */
 async function refreshWorkspace(
-  baseDir: string,
+  projectRoot: string,
   policy: ConflictPolicy,
-  input: WorkspaceRefreshInput
+  harnesses: Harness[],
+  profile: PreparedProfileImport | undefined,
+  existingMetadata: InitMetadata | null
 ): Promise<void> {
-  const { sourceDir, importedProfile } = input;
-  const destDir = resolvePath(baseDir, '.ai/strikethroo');
-  const metadataPath = resolvePath(destDir, '.init-metadata.json');
+  const sourceDir = profile?.stagingDir ?? SHIPPED_TEMPLATE_DIR;
+  const destDir = path.join(projectRoot, '.ai', 'strikethroo');
 
-  if (!(await exists(sourceDir))) {
+  if (!(await fs.pathExists(sourceDir))) {
     throw new Error(`Template directory not found: ${sourceDir}`);
   }
 
-  // Every directory a template lands in is created or checked first, so no
-  // later hash, prompt, or copy goes through a linked directory.
-  const projectRoot = path.dirname(path.dirname(destDir));
+  // Create or check every target directory first, so no later step goes through a link.
   for (const file of await collectFiles(sourceDir)) {
     ensureProjectDirectory(
       projectRoot,
@@ -400,16 +218,13 @@ async function refreshWorkspace(
     );
   }
 
-  const existingMetadata = await loadMetadata(metadataPath);
   const baseline = existingMetadata?.files ?? {};
-  const managedBaseline = existingMetadata?.managedFiles ?? {};
-  const protectedPaths = new Set<string>(
-    importedProfile ? [] : (existingMetadata?.profile?.files ?? [])
-  );
+  const protectedPaths = new Set<string>(profile ? [] : (existingMetadata?.profile?.files ?? []));
+  const planned = await planConfigRefresh(sourceDir, destDir, baseline, protectedPaths);
 
   let resolutions = new Map<string, ConflictResolution>();
   if (policy !== 'overwrite') {
-    const conflicts = await detectConflicts(destDir, sourceDir, baseline, protectedPaths);
+    const conflicts = await detectConflicts(sourceDir, destDir, planned);
     if (policy === 'keep') {
       reportKeptConflicts(conflicts);
     } else if (conflicts.length > 0) {
@@ -428,28 +243,29 @@ async function refreshWorkspace(
       resolutions = await promptForConflicts(conflicts);
     }
   }
+  // promptForConflicts expands the -all answers, so only `keep` and `overwrite` remain.
   const overwrite = (relativePath: string): boolean =>
-    policy === 'overwrite' || isOverwrite(resolutions.get(relativePath));
+    policy === 'overwrite' || resolutions.get(relativePath) === 'overwrite';
 
-  const outcomes = await refreshConfigTree(sourceDir, destDir, baseline, overwrite, protectedPaths);
+  const outcomes = await applyConfigRefresh(sourceDir, destDir, planned, overwrite);
   await copyUntrackedTemplateFiles(sourceDir, destDir);
   const ignoreHash = await refreshWorkspaceIgnoreFile(
     sourceDir,
     projectRoot,
-    managedBaseline[WORKSPACE_IGNORE_MANAGED_PATH]
+    existingMetadata?.managedFiles?.[WORKSPACE_IGNORE_MANAGED_PATH]
   );
 
-  await createMetadata(metadataPath, existingMetadata, {
+  await saveMetadata(path.join(destDir, '.init-metadata.json'), {
+    version: getPackageVersion(),
+    workspaceSchemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
+    timestamp: new Date().toISOString(),
     files: recordBaselines(baseline, outcomes),
     managedFiles: { [WORKSPACE_IGNORE_MANAGED_PATH]: ignoreHash },
-    profile: recordProfile(existingMetadata, importedProfile, outcomes),
+    profile: recordProfile(existingMetadata, profile, outcomes),
+    harnesses,
   });
 }
 
-/**
- * List the conflicting files that `--ignore` keeps, so the user knows which
- * local copies did not receive the incoming version.
- */
 function reportKeptConflicts(conflicts: FileConflict[]): void {
   if (conflicts.length === 0) return;
   console.log(
@@ -463,28 +279,23 @@ function reportKeptConflicts(conflicts: FileConflict[]): void {
   console.log('');
 }
 
-/**
- * Decide and apply one outcome per incoming `config/` path.
- */
-async function refreshConfigTree(
+/** Apply one outcome per planned `config/` path. */
+async function applyConfigRefresh(
   sourceDir: string,
   destDir: string,
-  baseline: Record<string, string>,
-  overwrite: (relativePath: string) => boolean,
-  protectedPaths: ReadonlySet<string>
+  planned: PlannedRefresh[],
+  overwrite: (relativePath: string) => boolean
 ): Promise<RefreshOutcome[]> {
   const outcomes: RefreshOutcome[] = [];
-  for (const relativePath of await getConfigFiles(sourceDir)) {
-    const sourcePath = path.join(sourceDir, relativePath);
+  for (const { relativePath, state } of planned) {
     const destPath = path.join(destDir, relativePath);
-    const outcome = await decideRefreshOutcome(destPath, {
-      incomingHash: await calculateFileHash(sourcePath),
-      recordedHash: baseline[relativePath],
-      protectedBaseline: protectedPaths.has(relativePath),
-      overwrite: overwrite(relativePath),
-    });
+    // Hash again: the user may have edited the file while the conflict prompt was open.
+    const currentHash = (await fs.pathExists(destPath))
+      ? await calculateFileHash(destPath)
+      : undefined;
+    const outcome = classifyRefresh({ ...state, currentHash }, overwrite(relativePath));
     if (outcome.kind !== 'kept' && outcome.kind !== 'unchanged') {
-      await fs.copy(sourcePath, destPath, { overwrite: true });
+      await fs.copy(path.join(sourceDir, relativePath), destPath, { overwrite: true });
     }
     outcomes.push({ relativePath, ...outcome });
   }
@@ -492,36 +303,8 @@ async function refreshConfigTree(
 }
 
 /**
- * Classify one `config/` destination (see `classifyRefresh`).
- */
-async function decideRefreshOutcome(
-  destPath: string,
-  incoming: {
-    incomingHash: string;
-    recordedHash: string | undefined;
-    protectedBaseline: boolean;
-    overwrite: boolean;
-  }
-): Promise<Pick<RefreshOutcome, 'kind' | 'hash'>> {
-  const currentHash = (await exists(destPath)) ? await calculateFileHash(destPath) : undefined;
-  return classifyRefresh(
-    {
-      currentHash,
-      incomingHash: incoming.incomingHash,
-      recordedHash: incoming.recordedHash,
-      protectedBaseline: incoming.protectedBaseline,
-    },
-    incoming.overwrite
-  );
-}
-
-/**
- * Build the `files` map from the refresh outcomes.
- *
- * A recorded path the incoming tree no longer ships keeps its recorded hash:
- * the refresh learned nothing new about it, and dropping one that is also gone
- * from disk would erase the deletion `validate` reports. An outcome with no
- * hash records nothing.
+ * A recorded path the incoming tree no longer ships keeps its hash: dropping
+ * one that is also gone from disk would erase the deletion `validate` reports.
  */
 function recordBaselines(
   baseline: Record<string, string>,
@@ -537,23 +320,20 @@ function recordBaselines(
 }
 
 /**
- * Build the profile provenance for the new metadata.
- *
- * An import records the profile's `config/` files. A refresh without an import keeps only the
- * profile files the user kept: an overwritten, refreshed, or unchanged file
- * now holds the incoming version and needs no more protection.
+ * A refresh without an import keeps protecting only the profile files the user
+ * kept; every other outcome now holds the incoming version.
  */
 function recordProfile(
   existingMetadata: InitMetadata | null,
-  importedProfile: ImportedProfile | undefined,
+  profile: PreparedProfileImport | undefined,
   outcomes: RefreshOutcome[]
 ): InitMetadata['profile'] {
-  if (importedProfile) {
+  if (profile) {
     return {
-      name: importedProfile.name,
-      source: importedProfile.source,
+      name: profile.manifest.name,
+      source: profile.source,
       importedAt: new Date().toISOString(),
-      files: importedProfile.configFiles,
+      files: profile.configFiles,
     };
   }
   const previous = existingMetadata?.profile;
@@ -564,13 +344,7 @@ function recordProfile(
   return { ...previous, files: previous.files.filter(file => kept.has(file)) };
 }
 
-/**
- * Copy the template entries outside `config/`, such as `README.md`, verbatim.
- *
- * They are Strikethroo-owned documentation, so they refresh on every run
- * without a hash check. The ignore template is excluded here because it lands
- * under a different name.
- */
+/** Strikethroo-owned entries outside `config/`, such as `README.md`, refresh without a hash check. */
 async function copyUntrackedTemplateFiles(sourceDir: string, destDir: string): Promise<void> {
   await fs.copy(sourceDir, destDir, {
     overwrite: true,
@@ -582,14 +356,10 @@ async function copyUntrackedTemplateFiles(sourceDir: string, destDir: string): P
 }
 
 /**
- * Write the workspace ignore template to its final `.gitignore` name.
+ * Always writes the incoming version, or an older workspace would keep leaking
+ * the paths a new entry covers. Replaced local changes are shown as a diff.
  *
- * Runs on every init path and always writes the incoming version: a workspace
- * initialized before an entry was added would otherwise keep leaking the paths
- * that entry covers. When the local file had changes of its own, the replaced
- * lines are shown as a diff so the user can re-apply them.
- *
- * @returns The hash of the written file, for `managedFiles`
+ * @returns The written file's hash, for `managedFiles`
  */
 async function refreshWorkspaceIgnoreFile(
   sourceDir: string,
@@ -597,7 +367,7 @@ async function refreshWorkspaceIgnoreFile(
   recordedHash: string | undefined
 ): Promise<string> {
   const source = path.join(sourceDir, WORKSPACE_IGNORE_TEMPLATE);
-  if (!(await exists(source))) {
+  if (!(await fs.pathExists(source))) {
     throw new Error(
       `Workspace ignore template not found: ${source}. The published package must ship ` +
         `templates/strikethroo/${WORKSPACE_IGNORE_TEMPLATE}.`
@@ -614,47 +384,12 @@ async function refreshWorkspaceIgnoreFile(
   return hashContent(file.content);
 }
 
-/**
- * Write the metadata for a completed refresh, carrying the harness selection
- * forward from the previous metadata.
- */
-async function createMetadata(
-  metadataPath: string,
-  existingMetadata: InitMetadata | null,
-  recorded: Pick<InitMetadata, 'files' | 'managedFiles' | 'profile'>
-): Promise<void> {
-  const metadata: InitMetadata = {
-    version: getPackageVersion(),
-    workspaceSchemaVersion: CURRENT_WORKSPACE_SCHEMA_VERSION,
-    timestamp: new Date().toISOString(),
-    files: recorded.files,
-    managedFiles: recorded.managedFiles,
-  };
-
-  if (recorded.profile) {
-    metadata.profile = recorded.profile;
-  }
-  if (existingMetadata?.harnesses) {
-    metadata.harnesses = existingMetadata.harnesses;
-  }
-
-  await saveMetadata(metadataPath, metadata);
-}
-
-/**
- * Check if a directory already has Strikethroo initialized
- */
 export async function isInitialized(baseDir?: string): Promise<boolean> {
-  const targetDir = baseDir || '.';
-  return await exists(resolvePath(targetDir, '.ai/strikethroo'));
+  return fs.pathExists(path.resolve(baseDir || '.', '.ai/strikethroo'));
 }
 
-/**
- * Display formatted workflow help text to guide users after successful installation
- */
-async function displayWorkflowHelp(): Promise<void> {
+function displayWorkflowHelp(): void {
   console.log(formatSectionHeader('Suggested Workflow'));
-
   console.log(`  ${chalk.cyan('●')} Install the task skills:`);
   console.log(`      ${chalk.gray('npx skills add e0ipso/strikethroo')}`);
   console.log('');

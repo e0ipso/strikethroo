@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import type { RoutingConfig, RoutingTarget } from './execution-routing';
+import { isObjectRecord } from './primitives';
 
 /** Canonical identity used in retry avoid sets and custom-selector I/O. */
 export const executionTargetId = (target: RoutingTarget): string =>
@@ -77,12 +78,9 @@ const resolveRepositoryScript = (projectRoot: string, configured: string): strin
 };
 
 /**
- * Select one configured target for a persisted profile. The built-in policy is
- * the first non-avoided target in configuration order. A custom selector is
- * authoritative: its failure never falls through to the built-in policy.
- *
- * Custom selector protocol (stdin/stdout JSON): stdin is CustomSelectorInput;
- * stdout must be exactly one object shaped as `{ "target": "<candidate id>" }`.
+ * Built-in policy: the first non-avoided target in configuration order. A
+ * custom selector reads CustomSelectorInput on stdin and prints exactly
+ * `{ "target": "<candidate id>" }`; its failure never falls through to the built-in.
  */
 export const selectDispatchTarget = (
   config: RoutingConfig,
@@ -157,16 +155,13 @@ export const selectDispatchTarget = (
     return nativeDefault('selector-failure', 'Custom target selector returned invalid JSON.');
   }
   if (
-    typeof output !== 'object' ||
-    output === null ||
-    Array.isArray(output) ||
+    !isObjectRecord(output) ||
     Object.keys(output).length !== 1 ||
-    typeof (output as { target?: unknown }).target !== 'string'
+    typeof output.target !== 'string'
   ) {
     return nativeDefault('selector-failure', 'Custom target selector returned an invalid result.');
   }
-  const selectedId = (output as { target: string }).target;
-  const selected = candidates.find(candidate => candidate.id === selectedId);
+  const selected = candidates.find(candidate => candidate.id === output.target);
   if (!selected || avoidedIds.has(selected.id)) {
     return nativeDefault(
       'selector-failure',

@@ -1,13 +1,7 @@
 /**
- * Managed Files
- *
- * Files Strikethroo writes outside `.ai/strikethroo/config/`, currently the
- * workspace `.gitignore`. Their hashes live in the metadata `managedFiles` map,
- * keyed by project-relative path, so a refresh can tell an unedited file from a
- * local change.
- *
- * Every read and write goes through the containment helpers: a symbolic link
- * at the file or at any parent below the project is refused, never followed.
+ * Files Strikethroo writes outside `config/` (the workspace `.gitignore`).
+ * Their hashes live in metadata `managedFiles`, by project-relative path. All
+ * access goes through the containment helpers, which refuse links.
  */
 
 import * as crypto from 'crypto';
@@ -16,60 +10,42 @@ import { FileSystemError } from './types';
 import {
   ensureContainedDirectory,
   readContainedFile,
+  SafeFsError,
   writeFileAtomic,
 } from './skill-scripts/shared/safe-fs';
-import { needsDecision, RefreshState } from './conflict-detector';
+import { needsDecision } from './conflict-detector';
 
-/** One file Strikethroo writes, by path relative to the project root. */
 export interface ManagedFile {
+  /** Relative to the project root. */
   relativePath: string;
   content: string;
 }
 
-/** SHA-256 of the UTF-8 bytes of `content`, as hex. */
 export function hashContent(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
 }
 
+/** Why a contained path was refused, as a sentence for an error message. */
+export function describeContainmentRefusal(refusal: SafeFsError): string {
+  return refusal.error === 'symlink'
+    ? 'it or a parent directory is a symbolic link, which cannot be trusted.'
+    : refusal.message;
+}
+
 /**
- * Read a managed file below `projectRoot`.
- *
- * @returns The content, or `undefined` when the file or a parent is missing
- * @throws FileSystemError when the path is a link, not a regular file, or
- *   cannot be read; a refresh must stop before it writes anything
+ * @returns `undefined` when the file or a parent is missing
+ * @throws FileSystemError when the path cannot be trusted or read, before any write
  */
 export function readManagedFile(projectRoot: string, relativePath: string): string | undefined {
   const read = readContainedFile(projectRoot, relativePath);
   if (!('error' in read)) return read.content;
   if (read.error === 'not-found') return undefined;
-  const reason =
-    read.error === 'symlink'
-      ? 'it or a parent directory is a symbolic link, which cannot be trusted.'
-      : read.message;
   throw new FileSystemError(
-    `Cannot refresh ${relativePath}: ${reason} Replace it with a regular file or directory and ` +
-      're-run the command.'
+    `Cannot refresh ${relativePath}: ${describeContainmentRefusal(read)} Replace it with a ` +
+      'regular file or directory and re-run the command.'
   );
 }
 
-/** The comparison state of one managed file against its recorded hash. */
-function stateOf(
-  current: string | undefined,
-  file: ManagedFile,
-  recordedHash: string | undefined
-): RefreshState {
-  return {
-    currentHash: current === undefined ? undefined : hashContent(current),
-    incomingHash: hashContent(file.content),
-    recordedHash,
-  };
-}
-
-/**
- * Write one managed file atomically, creating its parent directories.
- *
- * @throws FileSystemError when a directory or the file is a link
- */
 export async function writeManagedFile(projectRoot: string, file: ManagedFile): Promise<void> {
   const target = path.join(projectRoot, file.relativePath);
   const ensured = ensureContainedDirectory(projectRoot, path.dirname(target));
@@ -83,11 +59,10 @@ export async function writeManagedFile(projectRoot: string, file: ManagedFile): 
 }
 
 /**
- * Write a managed file that must always carry the incoming version.
+ * Write the incoming version unconditionally.
  *
- * Returns the local content it replaced when that content had changes of its
- * own (no recorded hash, or diverged from it), so the caller can show what was
- * lost. Returns `undefined` when nothing local was lost.
+ * @returns The replaced local content when it had changes of its own, so the
+ *   caller can show what was lost; otherwise `undefined`
  */
 export async function replaceManagedFile(
   projectRoot: string,
@@ -95,9 +70,10 @@ export async function replaceManagedFile(
   recordedHash: string | undefined
 ): Promise<string | undefined> {
   const current = readManagedFile(projectRoot, file.relativePath);
-  const state = stateOf(current, file, recordedHash);
-  if (state.currentHash !== state.incomingHash) {
+  const currentHash = current === undefined ? undefined : hashContent(current);
+  const incomingHash = hashContent(file.content);
+  if (currentHash !== incomingHash) {
     await writeManagedFile(projectRoot, file);
   }
-  return needsDecision(state) ? current : undefined;
+  return needsDecision({ currentHash, incomingHash, recordedHash }) ? current : undefined;
 }

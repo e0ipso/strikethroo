@@ -22,10 +22,8 @@ type XmllintRun =
 const OUTPUT_CAP = 2000;
 
 /**
- * One `xmllint` run. `spawn`, never `exec`, so a path cannot become a command.
- * `--nonet` is unconditional: the schema and the document are both local, so
- * nothing here has any business reaching the network. Entity expansion is never
- * enabled (no `--noent`, `--dtdattr`, `--loaddtd`); do not add those flags.
+ * `spawn`, never `exec`, so a path cannot become a command. `--nonet` always.
+ * Never add entity expansion (`--noent`, `--dtdattr`, `--loaddtd`).
  */
 const runXmllint = (
   args: readonly string[],
@@ -81,10 +79,7 @@ const runXmllint = (
     });
   });
 
-/**
- * Validate one document against the XSD via `xmllint`. An invalid document and
- * an unavailable validator are distinct outcomes; neither is ever a clean review.
- */
+/** An invalid document and an unavailable validator are distinct; neither is a clean review. */
 export const validateAgainstSchema = async (
   xsdFile: string,
   xmlFile: string,
@@ -120,7 +115,6 @@ export const validateAgainstSchema = async (
   }
 };
 
-/** How many findings carry each severity label, plus how many carry none. */
 export interface FindingCounts {
   total: number;
   critical: number;
@@ -143,7 +137,7 @@ const COUNTS_XPATH = `concat(${[
   'count(/*/*/*)',
 ].join(", ',', ")})`;
 
-/** Read all tallies in one native XPath evaluation after schema validation. */
+/** All tallies in one XPath evaluation, after schema validation. */
 export const countFindingsWithXmllint = async (
   xmlFile: string,
   timeoutMs: number = XMLLINT_TIMEOUT_MS
@@ -185,16 +179,14 @@ const PROJECTION_BATCH_OUTPUT_LIMIT = 8 * 1024 * 1024;
 const PROJECTION_TOTAL_OUTPUT_LIMIT = 64 * 1024 * 1024;
 const SUMMARY_LIMIT = 400;
 
-/** Each XPath string is framed by its Unicode code-point length, not a sentinel that data can contain. */
+/** Framed by code-point length, not by a sentinel that data could contain. */
 const frameXPath = (expression: string): string =>
   `string-length(string(${expression})), ':', string(${expression})`;
 
 const projectionXPath = (start: number, end: number): string => {
   const fields: string[] = [];
   for (let index = start; index < end; index++) {
-    // XSD certification and the structural tally above establish that every
-    // third-level element is a qualified comment. Avoid re-filtering the whole
-    // document for every projected field.
+    // Certification and the tally establish every third-level element is a comment.
     const comment = `(/*/*/*)[${index + 1}]`;
     fields.push(
       ...[
@@ -238,10 +230,7 @@ const unframe = (output: string): string[] | null => {
   return fields;
 };
 
-/**
- * Preserve the JSON findings contract using native XPath strings. Fixed-size batches
- * bound argv/output size; one deadline and a total output limit bound the whole projection.
- */
+/** Fixed batches bound argv and output; one deadline and a total limit bound the whole run. */
 export const readFindingsWithXmllint = async (
   xmlFile: string,
   count: number,
@@ -312,11 +301,7 @@ export const readFindingsWithXmllint = async (
   return findings;
 };
 
-/**
- * Comments, CDATA, and processing instructions removed, tokenized in document
- * order so an opener inside one construct (`<?p <!-- ?>`) cannot hide what
- * follows it. An unterminated section runs to the end.
- */
+/** Tokenized in order, so an opener inside one construct (`<?p <!-- ?>`) cannot hide what follows. */
 const SKIPPED_SECTIONS: ReadonlyArray<readonly [string, string]> = [
   ['<!--', '-->'],
   ['<![CDATA[', ']]>'],
@@ -345,9 +330,6 @@ const stripCommentsCdataAndPis = (xml: string): string => {
 
 const FORBIDDEN_DECLARATION_RE = /<!(DOCTYPE|ENTITY|ELEMENT|ATTLIST|NOTATION)\b/i;
 
-/**
- * Whether the document carries a DTD or entity declaration outside comments and
- * CDATA. A DTD can change the document's meaning, so it is refused before validation.
- */
+/** A DTD can change the document's meaning, so it is refused before validation. */
 export const hasForbiddenDeclarations = (xml: string): boolean =>
   FORBIDDEN_DECLARATION_RE.test(stripCommentsCdataAndPis(xml));

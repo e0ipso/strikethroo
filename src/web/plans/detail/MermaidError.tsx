@@ -1,28 +1,13 @@
-/**
- * Graceful-degradation surface for a mermaid diagram that fails to render.
- *
- * Both mermaid consumers — the Graph tab's `MermaidCanvas`
- * (`PlanDetailGraph.tsx`) and the Reader's `MermaidDiagram` (`ReaderProse.tsx`)
- * — render this instead of mermaid's own red "Syntax error" graphic when
- * `renderMermaid` rejects: a friendly Lucide glyph, a short human line, and a
- * collapsed `<details>` "Details" disclosure holding the raw parser error for
- * whoever needs to debug the source.
- *
- * Suppressing mermaid's built-in error graphic happens at the render boundary
- * (`suppressErrorRendering` in `render/mermaid.ts`); this component only
- * presents the failure. It never parses or sanitizes anything — `message` is
- * mermaid's own error text, rendered as inert `<pre>` text.
- */
+// Shared by the Graph tab and inline Reader diagrams. The parser error renders as inert `<pre>`;
+// mermaid's own error graphic is suppressed in render/mermaid.ts.
 
+import { useEffect, useState } from 'react';
 import { Frown } from 'lucide-react';
+import { errorMessage } from '../../data/api';
+import { renderMermaid } from '../../render/mermaid';
+import { useTheme } from '../../theme/ThemeProvider';
 
-export interface MermaidErrorProps {
-  /** The raw error message from a rejected `renderMermaid` call. */
-  message: string;
-}
-
-/** Friendly glyph + short line + collapsible raw-error disclosure. */
-export function MermaidError({ message }: MermaidErrorProps) {
+function MermaidError({ message }: { message: string }) {
   return (
     <div
       data-testid="mermaid-error"
@@ -40,4 +25,44 @@ export function MermaidError({ message }: MermaidErrorProps) {
       </details>
     </div>
   );
+}
+
+function useMermaidSvg(source: string): { svg: string | null; error: string | null } {
+  const { resolved } = useTheme();
+  const [svg, setSvg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSvg(null);
+    setError(null);
+    renderMermaid(source, resolved)
+      .then(out => {
+        if (!cancelled) setSvg(out);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(errorMessage(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [source, resolved]);
+
+  return { svg, error };
+}
+
+/** `source` rendered for the active theme, or its loading line or error. */
+export function MermaidSvg({
+  source,
+  hostClassName,
+  loadingClassName,
+}: {
+  source: string;
+  hostClassName: string;
+  loadingClassName: string;
+}) {
+  const { svg, error } = useMermaidSvg(source);
+  if (error) return <MermaidError message={error} />;
+  if (svg == null) return <div className={loadingClassName}>rendering mermaid…</div>;
+  return <div className={hostClassName} dangerouslySetInnerHTML={{ __html: svg }} />;
 }

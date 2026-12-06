@@ -1,13 +1,7 @@
 /**
- * Model names inside `harnesses.<name>.cli_args`.
- *
- * A `cli_args` value can select a model, for example `--model grok-xhigh` or
- * Codex's `--config model="gpt-sol"`. Like a routing target, that name can be
- * a family. This module finds those options, so the readiness probe can map
- * their names, and rewrites them with the mapped ids before a launch.
- *
- * Only the documented model options of each CLI are recognized. Any other
- * argument passes through unchanged.
+ * Model options in `harnesses.<name>.cli_args` (`--model grok-xhigh`, Codex
+ * `--config model="gpt-sol"`), found so the probe can map family names and
+ * rewritten with the mapped ids. Only each CLI's documented options count.
  */
 
 import type { Harness } from '../../types';
@@ -20,13 +14,11 @@ import {
 } from './model-aliases';
 
 interface ModelOptionSyntax {
-  /** Flags whose next element, or `=` value for a long flag, is a model id. */
   readonly flags: readonly string[];
-  /** Flags whose next element, or `=` value, can be a `model=<id>` setting. */
+  /** Flags whose value can be a `model=<id>` setting. */
   readonly configFlags: readonly string[];
 }
 
-/** Model options per CLI, from each CLI's documented reference. */
 const MODEL_OPTION_SYNTAX: Readonly<Record<Harness, ModelOptionSyntax>> = {
   claude: { flags: ['--model'], configFlags: [] },
   codex: { flags: ['--model', '-m'], configFlags: ['--config', '-c'] },
@@ -36,17 +28,14 @@ const MODEL_OPTION_SYNTAX: Readonly<Record<Harness, ModelOptionSyntax>> = {
   opencode: { flags: ['--model', '-m'], configFlags: [] },
 };
 
-/** A Codex `model=<id>` setting. The id can be a TOML string or a bare value. */
+/** The id can be a TOML string or a bare value. */
 const MODEL_SETTING_PATTERN = /^model\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))$/;
 
-/** One model option found in `cli_args`. */
 interface ModelOption {
-  /** Index of the first element of the option. */
   start: number;
-  /** Number of elements the option uses: 1 for `--flag=value`, else 2. */
+  /** 1 for `--flag=value`, else 2. */
   span: number;
   model: string;
-  /** The option elements with a different model id. */
   render: (model: string) => string[];
 }
 
@@ -62,47 +51,30 @@ const parseSetting = (
   };
 };
 
-/** Parse the element at `index` as a model option, or return `undefined`. */
+/** A long flag may carry its value after `=`; otherwise the value is the next element. */
 const optionAt = (
   syntax: ModelOptionSyntax,
   cliArgs: readonly string[],
   index: number
 ): ModelOption | undefined => {
   const element = cliArgs[index]!;
-  const next = cliArgs[index + 1];
-  if (syntax.flags.includes(element) && next !== undefined) {
-    return { start: index, span: 2, model: next, render: model => [element, model] };
-  }
-  if (syntax.configFlags.includes(element) && next !== undefined) {
-    const setting = parseSetting(next);
-    if (setting) {
-      return {
-        start: index,
-        span: 2,
-        model: setting.model,
-        render: model => [element, setting.render(model)],
-      };
-    }
-  }
-  const equals = element.indexOf('=');
-  if (!element.startsWith('--') || equals === -1) return undefined;
-  const flag = element.slice(0, equals);
-  const value = element.slice(equals + 1);
+  const equals = element.startsWith('--') ? element.indexOf('=') : -1;
+  const [flag, value, span] =
+    equals === -1
+      ? [element, cliArgs[index + 1], 2]
+      : [element.slice(0, equals), element.slice(equals + 1), 1];
+  if (value === undefined) return undefined;
+  const elements = (rendered: string): string[] =>
+    span === 2 ? [flag, rendered] : [`${flag}=${rendered}`];
   if (syntax.flags.includes(flag)) {
-    return { start: index, span: 1, model: value, render: model => [`${flag}=${model}`] };
+    return { start: index, span, model: value, render: model => elements(model) };
   }
   const setting = syntax.configFlags.includes(flag) ? parseSetting(value) : undefined;
   return setting
-    ? {
-        start: index,
-        span: 1,
-        model: setting.model,
-        render: model => [`${flag}=${setting.render(model)}`],
-      }
+    ? { start: index, span, model: setting.model, render: model => elements(setting.render(model)) }
     : undefined;
 };
 
-/** Every model option in `cliArgs` whose value has a valid model id shape. */
 const findModelOptions = (harness: Harness, cliArgs: readonly string[]): ModelOption[] => {
   const syntax = MODEL_OPTION_SYNTAX[harness];
   const options: ModelOption[] = [];
@@ -115,7 +87,6 @@ const findModelOptions = (harness: Harness, cliArgs: readonly string[]): ModelOp
   return options;
 };
 
-/** Replace each option with the elements `replace` returns for it. */
 const rewrite = (
   cliArgs: readonly string[],
   options: readonly ModelOption[],
@@ -131,10 +102,7 @@ const rewrite = (
   return result;
 };
 
-/**
- * The model names `cliArgs` selects, as requests without an effort. Empty for
- * a harness that resolves aliases natively.
- */
+/** Empty for a harness that resolves aliases natively. */
 export const cliArgsModelRequests = (
   harness: Harness,
   cliArgs: readonly string[]
@@ -143,11 +111,7 @@ export const cliArgsModelRequests = (
     ? []
     : findModelOptions(harness, cliArgs).map(option => ({ model: option.model }));
 
-/**
- * `cliArgs` without its model options, so the CLI uses its default model. The
- * readiness probe retries with these arguments when the configured name is
- * one the CLI rejects. Unchanged for a harness that resolves aliases natively.
- */
+/** For the probe's retry with the CLI's default model when the configured name is rejected. */
 export const withoutModelOptions = (harness: Harness, cliArgs: readonly string[]): string[] =>
   NATIVE_ALIAS_HARNESSES.has(harness)
     ? [...cliArgs]
@@ -158,11 +122,8 @@ export type CliArgsResolution =
   | { kind: 'unresolved'; detail: string };
 
 /**
- * Replace each model name in `cliArgs` with its mapped id.
- *
- * `verified` is false when any id came from the model's knowledge instead of
- * the harness's model list. A name that cannot be mapped while a list exists
- * makes the whole result unresolved.
+ * `verified` is false when any id came from model knowledge rather than a list.
+ * One name that a list cannot map makes the whole result unresolved.
  */
 export const resolveCliArgs = (
   harness: Harness,

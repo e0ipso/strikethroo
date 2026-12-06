@@ -1,32 +1,19 @@
 /**
- * Filesystem containment for reads and writes under a selected workspace root.
+ * Filesystem containment under a workspace root, shared by serve, the CLI, and
+ * the skill bundles. Refuses anything that is not a plain file or directory
+ * reached through plain directories below the canonical root; links above the
+ * root are fine.
  *
- * Shared by serve, the CLI domain, and the skill bundles. Every entry point
- * takes the workspace root plus a path and refuses to touch anything that is
- * not a plain file (or directory) reached through plain directories below the
- * canonical root. Links above the root (a symlinked home directory, a
- * canonicalized temp dir) are fine: only the components below it are walked.
- *
- * What this module guarantees and what it does not:
- *
- * - The component walk is `lstat`-based and therefore racy on its own: a link
- *   planted between the walk and the operation is not seen by the walk. Reads
- *   close that window with `O_NOFOLLOW` on the final open plus an `fstat` of
- *   the descriptor; writes close it with `O_EXCL` on the temp file (which never
- *   follows a link) and a re-check of the target immediately before `rename`.
- *   A pre-write `realpath` alone is never treated as evidence of containment.
- * - Hard links are not detected and are out of scope.
- * - On Windows `O_NOFOLLOW` is undefined, so the read path relies on the
- *   `lstat` walk plus a `dev`/`ino` comparison between the `lstat` result and
- *   the `fstat` of the opened descriptor. That narrows the race but does not
- *   eliminate it.
+ * The `lstat` walk alone is racy. Reads close the window with `O_NOFOLLOW` and
+ * an `fstat`; writes with an `O_EXCL` temp file and a re-check before `rename`.
+ * On Windows (no `O_NOFOLLOW`) a `dev`/`ino` comparison only narrows the race.
+ * A pre-write `realpath` is never evidence of containment. Hard links are out of scope.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 
-/** Why a path was refused. Callers map these to their own result unions. */
 export type SafeFsErrorCode =
   | 'invalid-path'
   | 'outside-root'
@@ -37,7 +24,7 @@ export type SafeFsErrorCode =
   | 'too-large'
   | 'fs-error';
 
-/** The failure shape every export returns; never thrown. */
+/** Returned, never thrown. */
 export interface SafeFsError {
   error: SafeFsErrorCode;
   message: string;
@@ -51,9 +38,8 @@ export interface ResolveContainedOptions {
 }
 
 export interface ContainedPath {
-  /** Canonical absolute path: the canonical root joined with the checked components. */
+  /** The canonical root joined with the checked components. */
   path: string;
-  /** Path relative to the canonical root, with platform separators. */
   relative: string;
   /** `false` only when `allowMissingLeaf` was set and the leaf is absent. */
   exists: boolean;
@@ -62,20 +48,22 @@ export interface ContainedPath {
 }
 
 export interface ReadContainedOptions {
-  /** Maximum bytes accepted. Defaults to {@link DEFAULT_MAX_READ_BYTES}. */
   maxBytes?: number;
 }
 
 export interface WriteFileAtomicOptions {
-  /** Refuse to create the file; it must already exist as a regular file. */
+  /** The target must already exist as a regular file. */
   mustExist?: boolean;
-  /** Mode for the written file. Defaults to the existing file's mode, else 0o600. */
+  /** Defaults to the existing file's mode, else 0o600. */
   mode?: number;
 }
 
 export const DEFAULT_MAX_READ_BYTES = 8 * 1024 * 1024;
 
 const fail = (error: SafeFsErrorCode, message: string): SafeFsError => ({ error, message });
+
+const symlinkRefused = (): SafeFsError =>
+  fail('symlink', 'Symbolic links inside the workspace are not allowed.');
 
 const errno = (err: unknown): string | undefined =>
   typeof err === 'object' && err !== null && 'code' in err
@@ -91,10 +79,8 @@ const canonicalRootOf = (root: string): string | SafeFsError => {
 };
 
 /**
- * Checks every component of `input` below `root` with `lstat` and returns the
- * canonical path, or a typed error. Rejects any symbolic link below the root,
- * any non-directory intermediate, and any existing leaf that is not of the
- * expected kind (FIFOs, sockets, devices, and directories for `file`).
+ * `lstat`s every component below `root`. Rejects any link below the root, any
+ * non-directory intermediate, and an existing leaf of the wrong kind.
  */
 export const resolveContained = (
   root: string,
@@ -149,9 +135,7 @@ export const resolveContained = (
       }
       return fail('fs-error', 'Could not inspect path.');
     }
-    if (stats.isSymbolicLink()) {
-      return fail('symlink', 'Symbolic links inside the workspace are not allowed.');
-    }
+    if (stats.isSymbolicLink()) return symlinkRefused();
     if (!isLeaf && !stats.isDirectory()) {
       return fail('not-a-directory', 'A path component is not a directory.');
     }
@@ -166,12 +150,7 @@ export const resolveContained = (
   return { path: current, relative, exists: true, stats };
 };
 
-/**
- * Returns a contained directory, creating it and any missing parents below the
- * root, one component at a time. An existing component must be a plain
- * directory, and a link at any level (planted before or during the call) is
- * refused.
- */
+/** Creates missing directories below the root one component at a time, refusing links at every level. */
 export const ensureContainedDirectory = (
   root: string,
   input: string
@@ -193,9 +172,7 @@ export const ensureContainedDirectory = (
   }
   try {
     const created = fs.lstatSync(resolved.path);
-    if (created.isSymbolicLink()) {
-      return fail('symlink', 'Symbolic links inside the workspace are not allowed.');
-    }
+    if (created.isSymbolicLink()) return symlinkRefused();
     if (!created.isDirectory()) return fail('not-a-directory', 'Path is not a directory.');
   } catch {
     return fail('fs-error', 'Could not inspect path.');
@@ -203,11 +180,7 @@ export const ensureContainedDirectory = (
   return { path: resolved.path };
 };
 
-/**
- * Reads a contained regular file as UTF-8 with a size bound. Opens with
- * `O_NOFOLLOW` where available and `O_NONBLOCK` so a FIFO cannot block the
- * process, then requires the descriptor to be a regular file.
- */
+/** Size-bounded UTF-8 read. `O_NONBLOCK` so a FIFO cannot block the open. */
 export const readContainedFile = (
   root: string,
   input: string,
@@ -224,8 +197,7 @@ export const readContainedFile = (
     fd = fs.openSync(resolved.path, flags);
   } catch (err) {
     const code = errno(err);
-    if (code === 'ELOOP')
-      return fail('symlink', 'Symbolic links inside the workspace are not allowed.');
+    if (code === 'ELOOP') return symlinkRefused();
     if (code === 'ENOENT') return fail('not-found', 'Path does not exist.');
     return fail('fs-error', 'Could not open file.');
   }
@@ -266,7 +238,6 @@ interface AtomicWritePlan {
   mustExist: boolean;
 }
 
-/** Containment check plus the target mode and the random temp path, shared by both write variants. */
 const planAtomicWrite = (
   root: string,
   input: string,
@@ -287,16 +258,10 @@ const planAtomicWrite = (
   return { target, temp, mode, mustExist };
 };
 
-/**
- * Re-check the target right before the rename; see the module comment for
- * what this does and does not close.
- */
 const recheckTarget = (target: string, mustExist: boolean): SafeFsError | undefined => {
   try {
     const again = fs.lstatSync(target);
-    if (again.isSymbolicLink()) {
-      return fail('symlink', 'Symbolic links inside the workspace are not allowed.');
-    }
+    if (again.isSymbolicLink()) return symlinkRefused();
     if (!again.isFile()) return fail('not-a-file', 'Path is not a regular file.');
   } catch (err) {
     if (errno(err) !== 'ENOENT') return fail('fs-error', 'Could not inspect path.');
@@ -305,13 +270,7 @@ const recheckTarget = (target: string, mustExist: boolean): SafeFsError | undefi
   return undefined;
 };
 
-/**
- * Writes `content` to a contained path atomically: an exclusive, randomly
- * named temp file in the same directory is written, `fsync`ed, and renamed
- * over the target. The temp file is removed on every failure path. With
- * `mustExist` the target has to be a regular file already; otherwise a
- * missing leaf is created with `mode` (default 0o600).
- */
+/** Exclusive random temp file, `fsync`, rename. The temp file is removed on every failure. */
 export const writeFileAtomic = async (
   root: string,
   input: string,
@@ -347,7 +306,7 @@ export const writeFileAtomic = async (
   }
 };
 
-/** Synchronous {@link writeFileAtomic}, with the same guarantees, for callers that cannot await. */
+/** Synchronous {@link writeFileAtomic}, with the same guarantees. */
 export const writeFileAtomicSync = (
   root: string,
   input: string,
@@ -377,19 +336,15 @@ export const writeFileAtomicSync = (
   } catch {
     return fail('fs-error', 'Could not write file.');
   } finally {
-    if (fd !== undefined) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // already closed or never opened
-      }
+    try {
+      if (fd !== undefined) fs.closeSync(fd);
+    } catch {
+      // Already closed.
     }
-    if (!renamed) {
-      try {
-        fs.unlinkSync(temp);
-      } catch {
-        // nothing to clean up
-      }
+    try {
+      if (!renamed) fs.unlinkSync(temp);
+    } catch {
+      // Nothing to clean up.
     }
   }
 };

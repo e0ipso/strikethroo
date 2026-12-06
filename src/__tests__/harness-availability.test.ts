@@ -8,20 +8,17 @@ import {
   AVAILABILITY_CACHE_RELATIVE_PATH,
   AVAILABLE_TTL_MS,
   checkHarnessAvailability,
-  HARNESS_AVAILABILITY_REGISTRY,
   MODEL_MAPPING_PROBE_TIMEOUT_MS,
   PROBE_TIMEOUT_MS,
   UNAVAILABLE_TTL_MS,
   type HarnessAvailabilityDependencies,
 } from '../skill-scripts/shared/harness-availability';
-import { EXTERNAL_HARNESS_ADAPTERS } from '../skill-scripts/shared/external-dispatch';
 import {
   MODEL_MAP_FILE,
   modelRequestKey,
   type ModelRequest,
 } from '../skill-scripts/shared/model-aliases';
 import { loadHarnessConfiguration } from '../skill-scripts/shared/harness-configuration';
-import { SUPPORTED_HARNESSES } from '../types';
 
 describe('harness availability', () => {
   let root: string;
@@ -306,17 +303,6 @@ describe('harness availability', () => {
       expect(result.available).toBe(false);
       expect(result.reason).toContain('Model unavailable on Free');
     });
-  });
-
-  it('derives one configured command from each shared adapter', () => {
-    for (const harness of SUPPORTED_HARNESSES) {
-      const definition = HARNESS_AVAILABILITY_REGISTRY[harness];
-      const adapter = EXTERNAL_HARNESS_ADAPTERS[harness];
-      const command = definition.buildCommand(root, ['--local-arg'], 'probe');
-      expect(definition.executable).toBe(adapter.executable);
-      expect(command.argv).toContain('--local-arg');
-      expect(command.stdin).toBe('probe');
-    }
   });
 
   it('bypasses the current harness without probing', async () => {

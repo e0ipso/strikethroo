@@ -10,7 +10,7 @@
  * including the raw-status normalization through `toTickboxState`.
  */
 
-import { phaseStateOf, tally, tasksById } from '../derive';
+import { phaseStateOf, tally, tasksById } from '../../tasks';
 import type { Phase, Task } from '../../../data/api';
 
 /** Builds a minimal task with a raw status string. */

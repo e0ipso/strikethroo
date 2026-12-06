@@ -12,11 +12,7 @@ import {
 } from './shared/external-dispatch';
 import { checkHarnessAvailability } from './shared/harness-availability';
 import { loadHarnessConfiguration } from './shared/harness-configuration';
-import {
-  isExecutionProfileName,
-  loadRoutingConfig,
-  type RoutingTarget,
-} from './shared/execution-routing';
+import { isExecutionProfileName, loadRoutingConfig } from './shared/execution-routing';
 import { readYamlFrontmatter } from './shared/task-frontmatter';
 import {
   collectModelRequests,
@@ -24,9 +20,11 @@ import {
   listHarnessModels,
   matchModelFromList,
   resolveModel,
+  targetModelRequest,
   type ModelRequest,
 } from './shared/model-aliases';
 import { resolveCliArgs } from './shared/cli-args-models';
+import { emitJsonLine as emit, errorMessage, isObjectRecord } from './shared/primitives';
 
 /** A resolved invocation plus the exact task revision it may execute. Content stays on stdin. */
 type ExecutionRequest = Omit<RoutedDispatchRequest, 'taskMarkdown' | 'cliArgs'> & {
@@ -45,29 +43,16 @@ type ResolvedRoute =
     }
   | { kind: 'fallback'; reason: string; detail: string }
   | { kind: 'infrastructure-failure'; detail: string }
-  | ({
+  | {
       kind: 'external-override';
       harness: Harness;
       model: string;
-      /** The configured name, present only when alias resolution changed it. */
       requestedModel?: string;
-      /**
-       * Present when the probe could not list models and the model mapped the
-       * name from its own knowledge: the id was not checked against a list.
-       */
+      /** The probe mapped the name from model knowledge, not from a listed id. */
       modelUnverified?: true;
       reasoningEffort?: string;
-    } & {
       handoff: string;
-    });
-
-const emit = (result: object, exitCode: number): never => {
-  process.stdout.write(`${JSON.stringify(result)}\n`);
-  process.exit(exitCode);
-};
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+    };
 
 const taskDigest = (markdown: string): string =>
   createHash('sha256').update(markdown).digest('hex');
@@ -82,15 +67,13 @@ const decodeHandoff = (encoded: string): ExecutionRequest => {
     throw new Error('Resolved execution request is not valid encoded JSON.');
   }
   const strings = ['harness', 'model', 'workspace', 'planId', 'taskId', 'taskFile', 'taskDigest'];
+  const allowed = [...strings, 'cliArgs', 'reasoningEffort'];
+  const isSafeString = (field: unknown): boolean =>
+    typeof field === 'string' && field.trim() !== '' && !field.includes('\0');
   if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).some(key => ![...strings, 'cliArgs', 'reasoningEffort'].includes(key)) ||
-    strings.some(key => {
-      const field = (value as Record<string, unknown>)[key];
-      return typeof field !== 'string' || field.trim() === '' || field.includes('\0');
-    })
+    !isObjectRecord(value) ||
+    Object.keys(value).some(key => !allowed.includes(key)) ||
+    !strings.every(key => isSafeString(value[key]))
   )
     throw new Error('Resolved execution request has an invalid shape.');
   const request = value as ExecutionRequest;
@@ -101,10 +84,7 @@ const decodeHandoff = (encoded: string): ExecutionRequest => {
     !/^[a-f0-9]{64}$/.test(request.taskDigest) ||
     !Array.isArray(request.cliArgs) ||
     request.cliArgs.some(arg => typeof arg !== 'string' || arg === '' || arg.includes('\0')) ||
-    ('reasoningEffort' in request &&
-      (typeof request.reasoningEffort !== 'string' ||
-        request.reasoningEffort.trim() === '' ||
-        request.reasoningEffort.includes('\0')))
+    ('reasoningEffort' in request && !isSafeString(request.reasoningEffort))
   )
     throw new Error('Resolved execution request has an invalid shape.');
   return request;
@@ -112,11 +92,7 @@ const decodeHandoff = (encoded: string): ExecutionRequest => {
 
 type ProfileRead = { kind: 'profile'; profile?: string } | { kind: 'rejected'; reason: string };
 
-/**
- * Task markdown is untrusted input. It is read as YAML data only, and any
- * metadata that cannot be read that way is rejected rather than guessed at,
- * so suspicious content never silently degrades to a native run.
- */
+/** Task markdown is untrusted: unreadable metadata is rejected, never degraded to a native run. */
 const readProfile = (taskMarkdown: string): ProfileRead => {
   const frontmatter = readYamlFrontmatter(taskMarkdown);
   if (frontmatter.kind === 'none') return { kind: 'profile' };
@@ -140,11 +116,6 @@ export interface ResolveDispatchRequest {
   planId: string;
   taskFile: string;
 }
-
-const targetModelRequest = (target: RoutingTarget): ModelRequest =>
-  target.reasoning_effort === undefined
-    ? { model: target.model }
-    : { model: target.model, reasoningEffort: target.reasoning_effort };
 
 const resolveNativeModel = async (
   harness: Harness,
@@ -197,24 +168,20 @@ export const resolveDispatchRoute = async (
     if (selection.kind === 'native-default') {
       return { kind: 'fallback', reason: selection.reason, detail: selection.detail };
     }
-    const harness = selection.target.harness as Harness | undefined;
-    const modelRequest = targetModelRequest(selection.target);
+    const { target } = selection;
+    const harness = target.harness as Harness | undefined;
+    const modelRequest = targetModelRequest(target);
+    const { reasoningEffort } = modelRequest;
+    const effort = reasoningEffort === undefined ? {} : { reasoningEffort };
+    const requested = (model: string) =>
+      model === target.model ? {} : { requestedModel: target.model };
     if (harness === undefined || harness === request.currentHarness) {
-      const resolvedModel = await resolveNativeModel(
+      const model = await resolveNativeModel(
         request.currentHarness,
         modelRequest,
         request.workspace
       );
-      return {
-        kind: 'native-override',
-        model: resolvedModel,
-        ...(resolvedModel === selection.target.model
-          ? {}
-          : { requestedModel: selection.target.model }),
-        ...(selection.target.reasoning_effort === undefined
-          ? {}
-          : { reasoningEffort: selection.target.reasoning_effort }),
-      };
+      return { kind: 'native-override', model, ...requested(model), ...effort };
     }
     harnessConfiguration ??= loadHarnessConfiguration(request.strikethrooRoot);
     if (harnessConfiguration.kind === 'invalid') {
@@ -243,7 +210,7 @@ export const resolveDispatchRoute = async (
       avoided.add(selection.id);
       continue;
     }
-    if (availability.available && resolution) {
+    if (resolution) {
       // The target's own --model follows cli_args and selects the model, so a
       // cli_args name that cannot be mapped is passed through unchanged.
       const cliArgs = resolveCliArgs(harness, invocation.cliArgs, availability.models);
@@ -251,9 +218,7 @@ export const resolveDispatchRoute = async (
         harness,
         cliArgs: cliArgs.kind === 'resolved' ? cliArgs.cliArgs : invocation.cliArgs,
         model: resolution.model,
-        ...(selection.target.reasoning_effort === undefined
-          ? {}
-          : { reasoningEffort: selection.target.reasoning_effort }),
+        ...effort,
         workspace: request.workspace,
         planId: request.planId,
         taskId: request.taskId,
@@ -264,15 +229,11 @@ export const resolveDispatchRoute = async (
         kind: 'external-override',
         harness,
         model: execution.model,
-        ...(execution.model === selection.target.model
-          ? {}
-          : { requestedModel: selection.target.model }),
+        ...requested(execution.model),
         ...(resolution.kind === 'resolved' && !resolution.verified
           ? { modelUnverified: true as const }
           : {}),
-        ...(execution.reasoningEffort === undefined
-          ? {}
-          : { reasoningEffort: execution.reasoningEffort }),
+        ...effort,
         handoff: encodeHandoff(execution),
       };
     }

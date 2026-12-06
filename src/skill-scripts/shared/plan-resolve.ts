@@ -1,7 +1,12 @@
-import * as fs from 'fs';
 import * as path from 'path';
-import { checkWorkspaceSchema, discoverStrikethrooRoot, findStrikethrooRoot } from './root';
+import {
+  checkWorkspaceSchema,
+  discoverStrikethrooRoot,
+  findStrikethrooRoot,
+  isStrikethrooRootDir,
+} from './root';
 import { getAllPlans, discoverPlanId } from './plan-scan';
+import { readTextOrNull } from './primitives';
 
 export interface ResolvedPlan {
   planFile: string;
@@ -10,19 +15,12 @@ export interface ResolvedPlan {
   planId: number;
 }
 
-/** How `resolvePlan` reads its first argument. */
 export type PlanInput =
   | { readonly kind: 'path'; readonly planFile: string }
   | { readonly kind: 'id'; readonly planId: number }
   | { readonly kind: 'invalid' };
 
-/**
- * An absolute path addresses one plan file; anything else that parses as an
- * integer is a plan id. A relative path is neither, and stays invalid.
- *
- * `isAbsolute` is a parameter only so each platform's rule can be exercised
- * from the other platform's host.
- */
+/** An absolute path, else an integer plan id. `isAbsolute` is injectable for cross-platform tests. */
 export const _classifyPlanInput = (
   input: string | number | null | undefined,
   isAbsolute: (candidate: string) => boolean = path.isAbsolute
@@ -32,23 +30,6 @@ export const _classifyPlanInput = (
   if (isAbsolute(candidate)) return { kind: 'path', planFile: candidate };
   const planId = parseInt(candidate, 10);
   return Number.isNaN(planId) ? { kind: 'invalid' } : { kind: 'id', planId };
-};
-
-/**
- * Structural checks only — the schema verdict belongs to `checkWorkspaceSchema`.
- * `lstat` rather than `stat`: a symlinked workspace root is refused.
- */
-const isValidRootDir = (strikethrooPath: string): boolean => {
-  try {
-    if (!fs.existsSync(strikethrooPath)) return false;
-    if (!fs.lstatSync(strikethrooPath).isDirectory()) return false;
-    const metadataPath = path.join(strikethrooPath, '.init-metadata.json');
-    if (!fs.existsSync(metadataPath)) return false;
-    const metadata: unknown = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-    return typeof metadata === 'object' && metadata !== null;
-  } catch (_err) {
-    return false;
-  }
 };
 
 /** Locator for the standard `<project>/.ai/strikethroo/{plans,archive}/<plan>/` layout. */
@@ -63,16 +44,13 @@ const checkStandardRootShortcut = (filePath: string): string | null => {
   const dotAiDir = path.dirname(possibleRoot);
   if (path.basename(dotAiDir) !== '.ai') return null;
 
-  return isValidRootDir(possibleRoot) ? possibleRoot : null;
+  return isStrikethrooRootDir(possibleRoot, false) ? possibleRoot : null;
 };
 
 const discoverRootForPlanFile = (planFile: string): string | null =>
   checkStandardRootShortcut(planFile) ?? discoverStrikethrooRoot(path.dirname(planFile));
 
-/**
- * The layout shortcut only locates a root, so it is routed through the same
- * schema gate `findStrikethrooRoot` applies. One gate, both routes.
- */
+/** The layout shortcut passes the same schema gate as `findStrikethrooRoot`. */
 const locateRootForPlanFile = (planFile: string): string | null => {
   const root = discoverRootForPlanFile(planFile);
   if (root) checkWorkspaceSchema(root);
@@ -80,12 +58,8 @@ const locateRootForPlanFile = (planFile: string): string | null => {
 };
 
 const resolveByPath = (absolutePath: string): ResolvedPlan | null => {
-  let content: string;
-  try {
-    content = fs.readFileSync(absolutePath, 'utf8');
-  } catch (_err) {
-    return null;
-  }
+  const content = readTextOrNull(absolutePath);
+  if (content === null) return null;
   const planId = discoverPlanId(content, absolutePath);
   if (planId === null) return null;
 
@@ -119,10 +93,7 @@ const resolveById = (planId: number, startPath: string): ResolvedPlan | null => 
   };
 };
 
-/**
- * Discovery only: the workspace `resolvePlan` would address, without the schema
- * gate or reading the plan. Inputs that are not a path route like ids.
- */
+/** The workspace `resolvePlan` would address, without the schema gate or reading the plan. */
 export const discoverPlanWorkspace = (
   input: string | number,
   startPath: string = process.cwd()

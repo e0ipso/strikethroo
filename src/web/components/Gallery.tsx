@@ -1,12 +1,4 @@
-/**
- * Primitive gallery — a temporary verification harness, NOT a product screen.
- *
- * Renders every primitive in isolation (each StatusPill kind, each Tickbox
- * state, each Button kind, a Chip/BranchChip, and an open Modal) so Playwright
- * can screenshot-compare them against the design's app-kit.jsx usages. It is
- * mounted only when the SPA is loaded with `?gallery=1`, so it never appears in
- * the routed app. It embeds no mock domain data — only primitive props.
- */
+// Mounted only with `?gallery=1`, for screenshots and e2e; never part of the routed app.
 
 import { useState, type ReactNode } from 'react';
 import {
@@ -35,7 +27,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The full primitive gallery. */
 export function Gallery() {
   const [modalOpen, setModalOpen] = useState(false);
   return (
@@ -72,7 +63,7 @@ export function Gallery() {
 
       <Row label="Chip">
         <Chip>plan-85</Chip>
-        <Chip kind="dalia">st-execute-blueprint</Chip>
+        <Chip>st-execute-blueprint</Chip>
         <BranchChip>feature/85--app-shell</BranchChip>
       </Row>
 

@@ -1,56 +1,10 @@
-/**
- * Shared presentational primitives ported from the hi-fi design's app-kit.jsx.
- *
- * Every primitive is presentation-only: it takes typed props and emits markup
- * styled with Tailwind v4 utilities composed through `cn()` (Plan 102 — the
- * vendored semantic primitive classes `pill`/`tickbox`/`btn`/`chip`/`modal*`
- * are no longer emitted). No data fetching, no router imports, no `window`
- * globals (the reference JSX attached to `window`; these export normally).
- * Screens reuse these for one consistent vocabulary.
- *
- * Dark mode: the `@theme` color tokens (`--color-ink`, `--color-cream`,
- * `--color-doing*`, `--color-done*`, `--color-border-*`, …) are all re-defined
- * under `.dark` in the retained `vendor/styles/tokens.css`, so the token-backed
- * utilities (`text-ink`, `bg-cream`, `bg-doing-bg`, `ring-border-soft`) flip
- * automatically; only the genuine component-shape differences carry explicit
- * `dark:` variants.
- */
+// No data fetching, router, or `window` access. Color tokens flip under `.dark`, so only genuine
+// shape differences carry `dark:` variants.
 
 import { type CSSProperties, type ReactNode } from 'react';
 import { cn } from '../vendor/utils/cn';
 
-/* =========================================================================
- * Icon — app-kit.jsx:4–37
- * ======================================================================= */
-
-/** The fixed named SVG path set carried over from the design. */
-export type IconName =
-  | 'plans'
-  | 'layout'
-  | 'workflow'
-  | 'activity'
-  | 'settings'
-  | 'archive'
-  | 'plus'
-  | 'filter'
-  | 'sort'
-  | 'chevron'
-  | 'close'
-  | 'review'
-  | 'branch'
-  | 'copy'
-  | 'book'
-  | 'columns'
-  | 'folder'
-  | 'check'
-  | 'arrow'
-  | 'parallel'
-  | 'search'
-  | 'sun'
-  | 'moon'
-  | 'monitor';
-
-const ICON_PATHS: Record<IconName, ReactNode> = {
+const ICON_PATHS = {
   plans: <path d="M3 7h18M3 12h18M3 17h12" />,
   layout: (
     <>
@@ -141,16 +95,19 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <path d="M8 21h8M12 17v4" />
     </>
   ),
-};
+} satisfies Record<string, ReactNode>;
 
-export interface IconProps {
+export type IconName = keyof typeof ICON_PATHS;
+
+export function Icon({
+  name,
+  size = 16,
+  style,
+}: {
   name: IconName;
   size?: number;
   style?: CSSProperties;
-}
-
-/** A stroke-based, currentColor SVG icon from the fixed named set. */
-export function Icon({ name, size = 16, style }: IconProps) {
+}) {
   return (
     <span
       className="inline-block align-middle [&>svg]:block"
@@ -166,23 +123,19 @@ export function Icon({ name, size = 16, style }: IconProps) {
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        {ICON_PATHS[name] ?? null}
+        {ICON_PATHS[name]}
       </svg>
     </span>
   );
 }
 
-/* =========================================================================
- * StatusPill — app-kit.jsx:39–54
- * ======================================================================= */
+export const LABEL = 'font-sans text-base font-semibold uppercase tracking-widest text-dalia-dark';
 
 export type StatusKind = 'todo' | 'doing' | 'done' | 'drafted' | 'ready';
 
-/** Shared pill geometry/type (app-shell.css `.pill`). */
 const PILL_BASE =
   'inline-flex items-center gap-1.5 rounded-full py-0.5 pl-2 pr-2.5 font-sans text-xs font-semibold tracking-wide lowercase whitespace-nowrap leading-snug';
 
-/** The colour treatment per status — bg/text + (for the outline kinds) a 1px ring. */
 const STATUS_PILL_UTILITIES: Record<StatusKind, string> = {
   todo: 'text-ink-3 bg-transparent ring-1 ring-inset ring-border-strong',
   doing: 'text-doing-ink bg-doing-bg',
@@ -191,7 +144,6 @@ const STATUS_PILL_UTILITIES: Record<StatusKind, string> = {
   ready: 'text-dalia-deep bg-dalia-bg',
 };
 
-/** The dot fill per status (only doing/done/ready render a dot). */
 const STATUS_DOT_UTILITIES: Partial<Record<StatusKind, string>> = {
   doing: 'bg-doing',
   done: 'bg-done',
@@ -206,13 +158,7 @@ const STATUS_TEXT: Record<StatusKind, string> = {
   ready: 'tasks ready',
 };
 
-export interface StatusPillProps {
-  kind: StatusKind;
-  label?: string;
-}
-
-/** A status pill; renders a dot for every kind except `drafted` and `todo`. */
-export function StatusPill({ kind, label }: StatusPillProps) {
+export function StatusPill({ kind, label }: { kind: StatusKind; label?: string }) {
   const utilities = STATUS_PILL_UTILITIES[kind] ?? STATUS_PILL_UTILITIES.todo;
   const text = STATUS_TEXT[kind] ?? STATUS_TEXT.todo;
   return (
@@ -225,42 +171,16 @@ export function StatusPill({ kind, label }: StatusPillProps) {
   );
 }
 
-/* =========================================================================
- * Tickbox — app-kit.jsx:56–68
- * ======================================================================= */
-
 export type TickboxState = 'todo' | 'doing' | 'done';
 
-export interface TickboxProps {
-  state?: TickboxState;
-}
-
-/**
- * Shared tickbox geometry (app-shell.css `.tickbox`). The default surface is
- * `bg-cream` in light, `bg-cream-mid` in dark (a genuine `.dark` fixup); the
- * `done`/`doing` states override the background with their status colour.
- */
 const TICKBOX_BASE =
   'inline-flex items-center justify-center h-4 w-4 shrink-0 rounded bg-cream dark:bg-cream-mid text-xs leading-none';
 
-/**
- * A task-state indicator box; `done` renders the check glyph. This is the
- * genuinely interactive / stateful indicator — read-only & blueprint task rows
- * deliberately do NOT render a Tickbox; they show a strikethrough instead
- * (recorded project practice), so this primitive keeps its checkbox affordance.
- */
-export function Tickbox({ state = 'todo' }: TickboxProps) {
+/** Interactive controls only: a box implies the user can change it. */
+export function Tickbox({ state = 'todo' }: { state?: TickboxState }) {
   if (state === 'done') {
     return (
-      <span
-        data-testid="tickbox"
-        className={cn(
-          TICKBOX_BASE,
-          // Done: filled in the done colour; the glyph stays light on the medium
-          // light-mode fill and flips to a near-black ink on the lighter dark-mode fill.
-          'bg-done text-cream dark:text-deep'
-        )}
-      >
+      <span data-testid="tickbox" className={cn(TICKBOX_BASE, 'bg-done text-cream dark:text-deep')}>
         <svg
           width="10"
           height="10"
@@ -282,7 +202,6 @@ export function Tickbox({ state = 'todo' }: TickboxProps) {
         data-testid="tickbox"
         className={cn(TICKBOX_BASE, 'bg-doing-bg ring-1 ring-inset ring-doing')}
       >
-        {/* the .tickbox--doing::after dot, rendered as a real element */}
         <span className="h-2 w-2 rounded-full bg-doing" />
       </span>
     );
@@ -295,17 +214,11 @@ export function Tickbox({ state = 'todo' }: TickboxProps) {
   );
 }
 
-/* =========================================================================
- * Button — app-kit.jsx:70–75
- * ======================================================================= */
-
 export type ButtonKind = 'primary' | 'dalia' | 'outline' | 'ghost';
 
-/** Shared button geometry/type (app-shell.css `.btn`). */
 const BUTTON_BASE =
   'inline-flex items-center gap-2 rounded-md px-3 py-2 font-sans text-base font-medium whitespace-nowrap cursor-pointer border-0 transition-[transform,box-shadow] duration-150 ease-out';
 
-/** The per-kind surface (background/text + shadow). */
 const BUTTON_KIND_UTILITIES: Record<ButtonKind, string> = {
   primary: 'bg-ink text-cream shadow-sm',
   dalia: 'bg-dalia-dark text-cream shadow-sm',
@@ -313,23 +226,27 @@ const BUTTON_KIND_UTILITIES: Record<ButtonKind, string> = {
   ghost: 'bg-transparent text-ink-2 hover:bg-black/5 hover:text-ink dark:hover:bg-white/5',
 };
 
-/** The `sm` size override (tighter padding + smaller type). */
-const BUTTON_SM_UTILITIES = 'px-2.5 py-1.5 text-sm';
-
-export interface ButtonProps {
+export function Button({
+  children,
+  kind = 'outline',
+  size,
+  icon,
+  onClick,
+}: {
   children: ReactNode;
   kind?: ButtonKind;
   size?: 'sm';
   icon?: IconName;
   onClick?: () => void;
-}
-
-/** A button with kind/size variants and an optional leading icon. */
-export function Button({ children, kind = 'outline', size, icon, onClick }: ButtonProps) {
+}) {
   return (
     <button
       data-testid="button"
-      className={cn(BUTTON_BASE, BUTTON_KIND_UTILITIES[kind], size === 'sm' && BUTTON_SM_UTILITIES)}
+      className={cn(
+        BUTTON_BASE,
+        BUTTON_KIND_UTILITIES[kind],
+        size === 'sm' && 'px-2.5 py-1.5 text-sm'
+      )}
       onClick={onClick}
     >
       {icon && <Icon name={icon} size={size === 'sm' ? 13 : 14} style={{ marginLeft: -2 }} />}
@@ -338,41 +255,18 @@ export function Button({ children, kind = 'outline', size, icon, onClick }: Butt
   );
 }
 
-/* =========================================================================
- * Chip / BranchChip — app-kit.jsx:77–83
- * ======================================================================= */
-
-/** Shared monospace code-chip surface (app-shell.css `.chip`). */
 const CHIP_BASE =
   'inline-flex items-center rounded px-1.5 py-px font-mono text-sm bg-cream-mid text-ink ring-1 ring-inset ring-border-soft';
 
-/**
- * Known `kind` → extra utilities. The vendored CSS only ever defined a
- * `branch` variant (rendered by `BranchChip`); other kinds had no matching
- * rule and rendered as the base chip, so they map to no extra utilities.
- */
-const CHIP_KIND_UTILITIES: Record<string, string> = {};
-
-export interface ChipProps {
-  children: ReactNode;
-  kind?: string;
-}
-
-/** A monospace code chip with an optional `kind` variant. */
-export function Chip({ children, kind }: ChipProps) {
+export function Chip({ children }: { children: ReactNode }) {
   return (
-    <span data-testid="chip" className={cn(CHIP_BASE, kind && CHIP_KIND_UTILITIES[kind])}>
+    <span data-testid="chip" className={CHIP_BASE}>
       {children}
     </span>
   );
 }
 
-export interface BranchChipProps {
-  children: ReactNode;
-}
-
-/** The branch-prefixed chip variant (the `⎇` glyph leads in the accent colour). */
-export function BranchChip({ children }: BranchChipProps) {
+export function BranchChip({ children }: { children: ReactNode }) {
   return (
     <span data-testid="chip" data-variant="branch" className={CHIP_BASE}>
       <span aria-hidden className="mr-1.5 text-xs text-dalia-dark">
@@ -383,30 +277,20 @@ export function BranchChip({ children }: BranchChipProps) {
   );
 }
 
-/* =========================================================================
- * Modal — app-kit.jsx:150–161
- * ======================================================================= */
-
-export interface ModalProps {
+/** Rendered in-tree, not through a portal, so the `.dark` class on `<html>` cascades to it. */
+export function Modal({
+  eyebrow,
+  title,
+  children,
+  onClose,
+  actions,
+}: {
   eyebrow?: ReactNode;
   title: ReactNode;
   children: ReactNode;
   onClose: () => void;
   actions?: ReactNode;
-}
-
-/**
- * A generic modal: veil + dialog with eyebrow, title, body, close, and
- * optional actions. Clicking the veil closes; clicking the dialog does not.
- * Carries NO command-hint copy — per-screen tickets supply that.
- *
- * Rendered IN-TREE (NOT via a portal) so the `.dark` class on `<html>`
- * cascades to it and the token-backed utilities flip with the theme. The
- * fixed-tint veil intentionally has no `dark:` variant (it matches the
- * original `.modal-veil`, which had no dark override); the dialog surface
- * (`bg-cream`, `--shadow-modal`) flips automatically with the theme tokens.
- */
-export function Modal({ eyebrow, title, children, onClose, actions }: ModalProps) {
+}) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-8 bg-black/40 backdrop-blur-xs"

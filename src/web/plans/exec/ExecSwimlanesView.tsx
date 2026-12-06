@@ -1,49 +1,16 @@
-/**
- * Execution blueprint — Swimlanes view (Plan 89, Task 02).
- *
- * A faithful, read-only port of the design's `ExecSwimlanesView`
- * (`scratch/ui/designs/screens-exec.jsx`) onto Tailwind utilities (Plan 102) and
- * the shared primitives. It renders ONLY the exec subtree (summary header +
- * first-class phase containers); the surrounding shell and Chrome belong to the
- * Tasks-tab container. Swimlanes is the sole Tasks view (Plan 103). Lane-task
- * cards are de-checkboxed and clickable to Task Detail when the task has an id.
- *
- * Each phase is a first-class container: parallel phases lay their task cards
- * out side by side (`gridTemplateColumns: repeat(n, 1fr)`), sequential phases
- * stack them in a single column. All derived values come from the Task 01
- * helpers (`phaseStateOf`, `tally`). The component performs no fetch and no
- * mutation.
- *
- * Model adaptation: the live `/api/plans/:id` payload exposes `phase.index`
- * (1-based), an optional `phase.name`, `phase.taskIds`, and `phase.parallel`;
- * it does NOT carry a per-phase title or commit count. The phase label falls
- * back to `Phase N` when no name is present, and the commit meta segment is
- * omitted entirely (rendered only if the model ever supplies it).
- */
-
 import { StatusPill, Icon } from '../../components/primitives';
 import type { Phase, PlanDetail, Task } from '../../data/api';
-import { toTickboxState } from '../taskStatus';
-import { taskNavProps } from '../taskNav';
+import { phaseStateOf, phaseTasks, tally, taskNavProps, tasksById, toTickboxState } from '../tasks';
 import { useNavigate } from '../../router';
 import { cn } from '../../vendor/utils/cn';
 import { stripIdPrefix, humanizeSlug } from '../derive';
-import { phaseStateOf, tally, tasksById } from './derive';
 
-/** Two-digit, zero-padded number (`01`, `12`). */
 const pad = (n: number): string => String(n).padStart(2, '0');
 
-/** The human-facing label for a phase (its name, or a `Phase N` fallback). */
 const phaseLabel = (phase: Phase): string => phase.name?.trim() || `Phase ${phase.index}`;
 
-/** Eyebrow label (the design's `.label` from base.css). */
 const LABEL = 'font-sans text-sm font-semibold uppercase text-dalia-dark';
 
-/**
- * A single lane task card within a phase grid — de-checkboxed; a done task reads
- * as a struck-through, muted title and a doing task as the doing accent colour;
- * clickable to Task Detail when the task has an id.
- */
 function LaneTask({ planId, task }: { planId: string; task: Task }) {
   const navigate = useNavigate();
   const state = toTickboxState(task.status);
@@ -85,7 +52,6 @@ function LaneTask({ planId, task }: { planId: string; task: Task }) {
   );
 }
 
-/** A single phase block: head (number, title, state, parallelism) + task grid. */
 function PhaseBlock({
   planId,
   phase,
@@ -96,7 +62,6 @@ function PhaseBlock({
   byId: Map<number, Task>;
 }) {
   const state = phaseStateOf(phase, byId);
-  const phaseTasks = phase.taskIds.map(id => byId.get(id)).filter((t): t is Task => t != null);
 
   return (
     <div data-testid="phase" className="rounded-card border border-border bg-cream p-4 shadow-sm">
@@ -127,7 +92,7 @@ function PhaseBlock({
           gridTemplateColumns: phase.parallel ? `repeat(${phase.taskIds.length}, 1fr)` : '1fr',
         }}
       >
-        {phaseTasks.map(task => (
+        {phaseTasks(phase, byId).map(task => (
           <LaneTask key={task.id} planId={planId} task={task} />
         ))}
       </div>
@@ -135,8 +100,8 @@ function PhaseBlock({
   );
 }
 
-/** The Swimlanes view: summary header + one phase container per phase. */
-export function ExecSwimlanesView({ planId, detail }: { planId: string; detail: PlanDetail }) {
+export function ExecSwimlanesView({ detail }: { detail: PlanDetail }) {
+  const planId = detail.name;
   const byId = tasksById(detail.tasks);
   const counts = tally(detail.tasks);
   const phaseWord = detail.phases.length === 1 ? 'phase' : 'phases';

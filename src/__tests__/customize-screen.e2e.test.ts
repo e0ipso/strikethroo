@@ -530,7 +530,7 @@ test.describe('Customize section (Playwright, fixture)', () => {
    * save, or a failed background read cannot destroy typing.
    * ----------------------------------------------------------------------- */
 
-  /** Reads the window-mirrored revalidation pass counter (see revalidation.tsx). */
+  /** Reads the window-mirrored revalidation pass counter (see data/live.tsx). */
   const revalidationCount = (page: Page): Promise<number> =>
     page.evaluate(
       () => (window as unknown as { __stRevalidationCount?: number }).__stRevalidationCount ?? 0

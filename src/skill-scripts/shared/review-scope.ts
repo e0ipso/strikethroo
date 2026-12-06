@@ -2,19 +2,12 @@ import { execGit, execGitDiffAllowingChanges, splitNulDelimited } from './git-ut
 
 const GENERATED_ATTRIBUTES = ['linguist-generated', 'linguist-vendored'] as const;
 
-/**
- * `check-attr` reports `unspecified`, `unset` (`-linguist-generated`), `set`
- * (the bare `out/* linguist-generated`), or the written value. Every other
- * value marks the path, as it does for GitHub's linguist, so the bare form
- * excludes exactly as `=true` does.
- */
+/** Any other value, including bare `set`, marks the path, as GitHub's linguist reads it. */
 const ATTRIBUTE_UNMARKED: ReadonlySet<string> = new Set(['unspecified', 'unset', 'false']);
 
 /**
- * The subset of `files` that `.gitattributes` marks generated or vendored.
- * Paths go to git over stdin, NUL-delimited, so a name is never an argument
- * and the set has no length limit. `null` when the check itself failed; the
- * caller propagates that rather than treating it as "nothing excluded".
+ * The `files` marked generated or vendored. Paths go over stdin, so a name is
+ * never an argument. `null` on failure, never "nothing excluded".
  */
 const attributeExcluded = (workspace: string, files: readonly string[]): Set<string> | null => {
   const excluded = new Set<string>();
@@ -24,8 +17,7 @@ const attributeExcluded = (workspace: string, files: readonly string[]): Set<str
     { input: files.map(file => `${file}\0`).join(''), trim: false }
   );
   if (report === null) return null;
-  // `-z` output is a flat sequence of `<path>\0<attribute>\0<value>\0` records;
-  // a path appears once per attribute asked about.
+  // Records are `<path>\0<attribute>\0<value>\0`, once per attribute.
   const fields = report.split('\0');
   for (let i = 0; i + 2 < fields.length; i += 3) {
     if (!ATTRIBUTE_UNMARKED.has(fields[i + 2]!)) excluded.add(fields[i]!);
@@ -33,12 +25,7 @@ const attributeExcluded = (workspace: string, files: readonly string[]): Set<str
   return excluded;
 };
 
-/**
- * Changed paths marked generated or vendored. `--no-renames` so `--name-only`
- * lists both sides of a rename; excluding only the destination would leave the
- * source in the diff as a full deletion. `null` when the listing or the
- * attribute check failed.
- */
+/** `--no-renames` lists both sides, or a rename's source would stay in as a full deletion. */
 const excludedPaths = (workspace: string, baseCommit: string): string[] | null => {
   const changed = execGit(
     ['-C', workspace, 'diff', '--no-renames', '--name-only', '-z', baseCommit, '--'],
@@ -49,12 +36,7 @@ const excludedPaths = (workspace: string, baseCommit: string): string[] | null =
   return excluded === null ? null : [...excluded];
 };
 
-/**
- * Untracked, unignored paths minus generated and vendored ones.
- * `core.quotePath=false`: a quoted non-ASCII name would not resolve in
- * `git diff --no-index`, and the file would silently drop out. `null` when
- * the listing or the attribute check failed.
- */
+/** `core.quotePath=false`: a quoted non-ASCII name would silently drop out of `--no-index`. */
 const untrackedPaths = (workspace: string): string[] | null => {
   const listed = execGit(
     [
@@ -91,15 +73,9 @@ const untrackedDiff = (workspace: string, file: string): string | null =>
   ]);
 
 /**
- * Scope: two-dot `git diff <base>` against the working tree, plus an add-diff
- * per untracked unignored path, minus paths `.gitattributes` marks generated
- * or vendored. Why each: `.ai/kenkeep/nodes/code-review/`.
- *
- * Every Git step is argv-based: paths from the repository are data, never part
- * of a command string. Any step failing — the listings, the attribute check,
- * the tracked diff, or any one untracked add-diff — makes the whole read `null`,
- * so the gate reports infrastructure failure instead of reviewing a scope that
- * silently lost a file.
+ * `git diff <base>` against the working tree, plus an add-diff per untracked
+ * path, minus generated or vendored paths. Any failed step makes the whole read
+ * `null`, so a scope never silently loses a file.
  */
 export const readCumulativeDiff = (workspace: string, baseCommit: string): string | null => {
   const excluded = excludedPaths(workspace, baseCommit);

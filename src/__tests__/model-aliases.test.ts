@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 
 import {
   collectModelRequests,
+  matchModelFromList,
   modelMappingPrompt,
   modelRequestKey,
   modelRequestsHash,
+  parseCodexModelsOutput,
+  parseCursorModelsOutput,
   parseModelMapping,
   resolveModel,
+  resolveModelsFromList,
   MODEL_MAP_FILE,
+  type ListedModel,
   type ModelRequest,
 } from '../skill-scripts/shared/model-aliases';
 import type { RoutingConfig } from '../skill-scripts/shared/execution-routing';
@@ -152,5 +157,145 @@ describe('model aliases', () => {
       kind: 'pass-through',
       model: 'opus',
     });
+  });
+
+  it('parses codex debug models JSON including visibility and priority', () => {
+    const parsed = parseCodexModelsOutput(
+      JSON.stringify({
+        models: [
+          { slug: 'gpt-6.2-sol', visibility: 'list', priority: 1, model_messages: { x: 'big' } },
+          { slug: 'gpt-6.1-terra', visibility: 'list', priority: 3 },
+          { slug: 'gpt-5.6-sol', visibility: 'hide', priority: 9 },
+          { slug: 'bad id; rm -rf', visibility: 'list', priority: 2 },
+          { slug: 'gpt-6.2-sol', visibility: 'hide', priority: 99 },
+        ],
+      })
+    );
+    expect(parsed).toEqual([
+      { id: 'gpt-6.2-sol', visible: true, priority: 1 },
+      { id: 'gpt-6.1-terra', visible: true, priority: 3 },
+      { id: 'gpt-5.6-sol', visible: false, priority: 9 },
+    ]);
+    expect(parseCodexModelsOutput('{')).toBeNull();
+    expect(parseCodexModelsOutput(JSON.stringify({ models: [] }))).toBeNull();
+  });
+
+  it('parses cursor-agent --list-models output and ignores error/tip text', () => {
+    const stdout = [
+      'Available models',
+      '\u001b[32mauto\u001b[0m - Auto (default)',
+      '  grok-4.7-xhigh - Grok 4.7 (xhigh) (current)',
+      '  grok-4.7-high - Grok 4.7 (high)',
+      '  grok-4.7-xhigh - Duplicate ignored',
+    ].join('\n');
+    expect(parseCursorModelsOutput(stdout)).toEqual([
+      { id: 'auto', visible: true },
+      { id: 'grok-4.7-xhigh', visible: true },
+      { id: 'grok-4.7-high', visible: true },
+    ]);
+    expect(
+      parseCursorModelsOutput(
+        'Tip: You can start the Cursor CLI with `agent`.\nError: Authentication required.\n'
+      )
+    ).toBeNull();
+  });
+
+  it('matches families deterministically to newest visible listed versions and efforts', () => {
+    const codexModels: ListedModel[] = [
+      { id: 'gpt-7-sol', visible: false, priority: 0 },
+      { id: 'gpt-6.2-sol', visible: true, priority: 1 },
+      { id: 'gpt-6.1-sol', visible: true, priority: 5 },
+      { id: 'gpt-6-sol', visible: true, priority: 7 },
+      { id: 'gpt-6.1-terra', visible: true, priority: 3 },
+      { id: 'gpt-5.6-terra', visible: false, priority: 10 },
+      { id: 'gpt-6-luna', visible: true, priority: 8 },
+      { id: 'gpt-reserve', visible: false, priority: 4 },
+      { id: 'gpt-6-2026-01-15', visible: true, priority: 12 },
+      { id: 'gpt-6.10-astra', visible: true, priority: 2 },
+      { id: 'gpt-6.2-astra', visible: true, priority: 6 },
+    ];
+    expect(matchModelFromList(codexModels, { model: 'gpt-sol', reasoningEffort: 'high' })).toBe(
+      'gpt-6.2-sol'
+    );
+    expect(matchModelFromList(codexModels, { model: 'GPT-SOL' })).toBe('gpt-6.2-sol');
+    expect(matchModelFromList(codexModels, { model: 'gpt-terra', reasoningEffort: 'low' })).toBe(
+      'gpt-6.1-terra'
+    );
+    expect(matchModelFromList(codexModels, { model: 'GPT-TERRA' })).toBe('gpt-6.1-terra');
+    expect(matchModelFromList(codexModels, { model: 'gpt-luna' })).toBe('gpt-6-luna');
+    // Numeric comparison: 6.10 > 6.2.
+    expect(matchModelFromList(codexModels, { model: 'gpt-astra' })).toBe('gpt-6.10-astra');
+    // Exact ids map to themselves, even older or hidden ones.
+    expect(matchModelFromList(codexModels, { model: 'gpt-6.1-sol' })).toBe('gpt-6.1-sol');
+    expect(matchModelFromList(codexModels, { model: 'gpt-reserve' })).toBe('gpt-reserve');
+    // Pinned versioned id not in list is not rewritten to another version.
+    expect(matchModelFromList(codexModels, { model: 'gpt-5.9-sol' })).toBeUndefined();
+    // Dated snapshots do not hijack the base family.
+    expect(matchModelFromList(codexModels, { model: 'gpt' })).toBeUndefined();
+    // Custom/unknown ids do not match.
+    expect(matchModelFromList(codexModels, { model: 'native/model' })).toBeUndefined();
+
+    const cursorModels: ListedModel[] = [
+      { id: 'grok-4.6-xhigh', visible: true },
+      { id: 'grok-4.7', visible: true },
+      { id: 'grok-4.7-high', visible: true },
+      { id: 'grok-4.7-xhigh', visible: true },
+      { id: 'claude-3-5-sonnet', visible: true },
+      { id: 'claude-3-7-sonnet', visible: true },
+    ];
+    expect(matchModelFromList(cursorModels, { model: 'grok', reasoningEffort: 'xhigh' })).toBe(
+      'grok-4.7-xhigh'
+    );
+    expect(matchModelFromList(cursorModels, { model: 'grok', reasoningEffort: 'low' })).toBe(
+      'grok-4.7'
+    );
+    expect(matchModelFromList(cursorModels, { model: 'grok-xhigh' })).toBe('grok-4.7-xhigh');
+    expect(matchModelFromList(cursorModels, { model: 'claude-sonnet' })).toBe('claude-3-7-sonnet');
+
+    const map = resolveModelsFromList(codexModels, [
+      { model: 'gpt-sol', reasoningEffort: 'high' },
+      { model: 'gpt-terra', reasoningEffort: 'low' },
+    ]);
+    expect(map).toEqual({
+      source: 'list',
+      resolved: {
+        [modelRequestKey({ model: 'gpt-sol', reasoningEffort: 'high' })]: 'gpt-6.2-sol',
+        [modelRequestKey({ model: 'gpt-terra', reasoningEffort: 'low' })]: 'gpt-6.1-terra',
+      },
+    });
+  });
+
+  it('accepts unambiguous model-name alias keys and object model entries', () => {
+    const distinctRequests: ModelRequest[] = [
+      { model: 'gpt-sol', reasoningEffort: 'high' },
+      { model: 'gpt-terra', reasoningEffort: 'low' },
+    ];
+    expect(
+      parseModelMapping(
+        answer({
+          models: [{ slug: 'gpt-6.2-sol' }, { slug: 'gpt-6.1-terra' }],
+          aliases: { 'gpt-sol': 'gpt-6.2-sol', 'gpt-terra': 'gpt-6.1-terra' },
+        }),
+        distinctRequests
+      )
+    ).toEqual({
+      source: 'list',
+      resolved: {
+        [modelRequestKey(distinctRequests[0]!)]: 'gpt-6.2-sol',
+        [modelRequestKey(distinctRequests[1]!)]: 'gpt-6.1-terra',
+      },
+    });
+
+    // Ambiguous model-name keys (same model with two efforts) are ignored when unindexed.
+    const sameModelRequests: ModelRequest[] = [
+      { model: 'grok', reasoningEffort: 'low' },
+      { model: 'grok', reasoningEffort: 'xhigh' },
+    ];
+    expect(
+      parseModelMapping(
+        answer({ models: ['grok-4.7-low', 'grok-4.7-xhigh'], aliases: { grok: 'grok-4.7-xhigh' } }),
+        sameModelRequests
+      )
+    ).toEqual({ source: 'list', resolved: {} });
   });
 });

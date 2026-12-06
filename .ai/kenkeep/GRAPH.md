@@ -1,11 +1,11 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:3e174d2d3f5da502742e53c2457f678781c9c133dd674998d3c01b6029135e65'
-node_count: 105
+nodes_hash: 'sha256:7d847099eed98e31a462f4f0507f4a14789ca5d4139ce9e463cb5a4cee703d9d'
+node_count: 108
 ---
 # kenkeep Graph
 
-Total nodes: 105
+Total nodes: 108
 
 ## map-archive-ui-control-confirmation-gated-archive-button-on-done-plans
 
@@ -202,6 +202,15 @@ Total nodes: 105
 - **path:** testing/map-src-tests-fixtures-serve-workspace-committed-fixture-workspace-for-tests.md
 - **tags:** testing, fixtures, integration, e2e, serve
 - **relates_to:** practice-keep-ai-strikethroo-dogfood-workspace-explicitly-ignored-in-gitignore
+
+## map-strikethroo-profiles
+
+- **kind:** map
+- **title:** Strikethroo profiles
+- **path:** cli/map-strikethroo-profiles.md
+- **tags:** profiles, configuration, cli
+- **relates_to:** practice-strikethroo-profile-packages-tolerate-inert-package-root-extras, practice-init-refresh-kept-file-keeps-its-old-baseline, map-cli-exposes-only-init-and-serve-commands-all-visualization-management-commands-removed
+- **derived_from:** 01a1d485-7c7a-76f1-8bb2-6c2b68220c53:map:0
 
 ## map-t3-serve-sh-new-devcontainer-stable-devcontainer-to-t3-desktop-workflow
 
@@ -417,6 +426,15 @@ Total nodes: 105
 - **tags:** dependencies, npm
 - **relates_to:** practice-all-codemirror-packages-must-stay-in-devdependencies-and-be-imported-lazily
 
+## practice-keep-agents-md-minimal-and-kenkeep-nodes-concise
+
+- **kind:** practice
+- **title:** Keep AGENTS.md minimal and kenkeep nodes concise
+- **path:** conventions/practice-keep-agents-md-minimal-and-kenkeep-nodes-concise.md
+- **tags:** documentation, kenkeep, context
+- **relates_to:** practice-keep-comment-prose-terse-and-single-sourced, practice-documentation-captures-current-state-only, practice-exclude-host-specific-knowledge-from-the-repository-knowledge-base
+- **derived_from:** f2f219f0-0535-451a-8516-3d58dda94edd:practice:0
+
 ## practice-keep-ai-strikethroo-dogfood-workspace-explicitly-ignored-in-gitignore
 
 - **kind:** practice
@@ -489,6 +507,15 @@ Total nodes: 105
 - **path:** web/rendering/practice-markdown-policy-needs-its-own-dompurify-instance.md
 - **tags:** web, rendering, mermaid, dompurify, sanitization, gotcha
 - **relates_to:** practice-review-gate-reports-it-does-not-fix
+
+## practice-merge-a-pr-to-main-only-after-test-and-lint-passes-on-the-tested-head
+
+- **kind:** practice
+- **title:** Merge a PR to main only after Test and Lint passes on the tested head
+- **path:** git/practice-merge-a-pr-to-main-only-after-test-and-lint-passes-on-the-tested-head.md
+- **tags:** git, github, ci, merge
+- **relates_to:** practice-isolate-concurrent-agent-changes-before-committing-by-excluding-entangled-files, practice-keep-uncommitted-workflow-identifiers-out-of-public-issue-and-pr-text
+- **derived_from:** 8651cd27-45a0-4ed4-86b0-b1b3009c3a46:practice:0
 
 ## practice-never-hand-commit-generated-skill-artifacts
 

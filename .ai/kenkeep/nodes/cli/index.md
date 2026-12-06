@@ -10,15 +10,21 @@
 _None._
 
 ## Conventions (how we build)
-- Open [**Bump the workspace schema version only for incompatible shape changes**](practice-bump-workspace-schema-version-only-for-incompatible-shape.md) to learn about: CURRENT_WORKSPACE_SCHEMA_VERSION is baked into skills and duplicated as a fallback in root.ts. #schema-version #metadata
 - Open [**Init refresh: a kept file keeps its old baseline**](practice-init-refresh-kept-file-keeps-its-old-baseline.md) to learn about: refreshConfigTree records the previous hash for a kept config file, so the next refresh asks again. #init #refresh
+- Open [**Bump the workspace schema version only for incompatible shape changes**](practice-bump-workspace-schema-version-only-for-incompatible-shape.md) to learn about: CURRENT_WORKSPACE_SCHEMA_VERSION is baked into skills and duplicated as a fallback in root.ts. #schema-version #metadata
 - Open [**validate reports deleted files, never hash drift**](practice-validate-reports-deletions-not-hash-drift.md) to learn about: validateWorkspace avoids findStrikethrooRoot, treats edits as customization, and applies strict field policy over shared YAML parsing. #validate #frontmatter
 
 ## Components (what exists)
-_None yet._
+- Open [**Strikethroo profiles**](map-strikethroo-profiles.md) to learn about: Portable setup packages that seed a workspace config/ tree once, through init or update --profile, and that export profile produces. #profiles #configuration #cli
 
 ## By topic
 
+### #cli
+- Open [**CLI exposes five thin commands and no plan-management surface**](../skills/map-cli-exposes-only-init-and-serve-commands-all-visualization-management-commands-removed.md) — src/cli.ts registers init, update, export profile, serve, and validate; there are no visualization/management (status, plan) commands.
+- Open [**Strikethroo profiles**](map-strikethroo-profiles.md) — Portable setup packages that seed a workspace config/ tree once, through init or update --profile, and that export profile produces.
+- Open [**Rebuild dist/ before running the suite — integration tests exec the compiled CLI**](../testing/practice-rebuild-dist-before-running-the-suite-integration-tests-exec-the-compiled-cli.md) — cli.integration.test.ts shells out to dist/cli.js, so a stale dist/ makes the suite fail against source that is already correct.
+### #configuration
+- Open [**Strikethroo profiles**](map-strikethroo-profiles.md) — Portable setup packages that seed a workspace config/ tree once, through init or update --profile, and that export profile produces.
 ### #frontmatter
 - Open [**validate reports deleted files, never hash drift**](practice-validate-reports-deletions-not-hash-drift.md) — validateWorkspace avoids findStrikethrooRoot, treats edits as customization, and applies strict field policy over shared YAML parsing.
 ### #init
@@ -27,6 +33,9 @@ _None yet._
 - Open [**Init refresh: a kept file keeps its old baseline**](practice-init-refresh-kept-file-keeps-its-old-baseline.md) — refreshConfigTree records the previous hash for a kept config file, so the next refresh asks again.
 ### #metadata
 - Open [**Bump the workspace schema version only for incompatible shape changes**](practice-bump-workspace-schema-version-only-for-incompatible-shape.md) — CURRENT_WORKSPACE_SCHEMA_VERSION is baked into skills and duplicated as a fallback in root.ts.
+### #profiles
+- Open [**Strikethroo profile packages tolerate inert package-root extras**](../serve/practice-strikethroo-profile-packages-tolerate-inert-package-root-extras.md) — validateProfilePackage scopes to profile.yaml plus config/; entries at the package root are accepted and are never copied, hash-tracked, or executed.
+- Open [**Strikethroo profiles**](map-strikethroo-profiles.md) — Portable setup packages that seed a workspace config/ tree once, through init or update --profile, and that export profile produces.
 ### #refresh
 - Open [**Init refresh: a kept file keeps its old baseline**](practice-init-refresh-kept-file-keeps-its-old-baseline.md) — refreshConfigTree records the previous hash for a kept config file, so the next refresh asks again.
 ### #schema-version

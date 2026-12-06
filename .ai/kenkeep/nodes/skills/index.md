@@ -19,8 +19,8 @@
 
 ## Components (what exists)
 - Open [**Skills are auto-loaded by intent matching, not slash-command prefix**](map-skills-are-auto-loaded-by-intent-matching-not-slash-command-prefix.md) to learn about: Users do not type /st-create-plan; the harness matches the user's intent to the skill description and auto-loads it. #skills #invocation #harness
-- Open [**find-strikethroo-root.ts — skill-scripts utility that locates the .ai/strikethroo workspace root**](map-find-strikethroo-root-ts-skill-scripts-utility-that-locates-the-ai-strikethroo-workspace-root.md) to learn about: Entry point under src/skill-scripts/ that finds the .ai/strikethroo root. Listed in SKILL_ENTRYPOINTS in scripts/build-skills.cjs. #skill-scripts #workspace-root
 - Open [**CLI exposes five thin commands and no plan-management surface**](map-cli-exposes-only-init-and-serve-commands-all-visualization-management-commands-removed.md) to learn about: src/cli.ts registers init, update, export profile, serve, and validate; there are no visualization/management (status, plan) commands. #cli #architecture
+- Open [**find-strikethroo-root.ts — skill-scripts utility that locates the .ai/strikethroo workspace root**](map-find-strikethroo-root-ts-skill-scripts-utility-that-locates-the-ai-strikethroo-workspace-root.md) to learn about: Entry point under src/skill-scripts/ that finds the .ai/strikethroo root. Listed in SKILL_ENTRYPOINTS in scripts/build-skills.cjs. #skill-scripts #workspace-root
 - Open [**Harness selection in the CLI versus harness logic in the skill runtime**](map-cross-harness-code-abstraction-centralized-in-54-lines-across-3-locations.md) to learn about: init/update only validate and record --harnesses; harness-specific behavior lives in the skill runtime under src/skill-scripts/. #architecture #harness #skills
 
 ## By topic
@@ -39,8 +39,8 @@
 - Open [**Serve SPA has two sanctioned workspace mutations; self-review writes nothing**](../serve/practice-serve-layer-mutation-invariant-archive-endpoint-is-the-only-route-that-writes-workspace-files.md) — Archive moves done plans into archive/. Config writes overwrite one existing allowlisted file. Self-review spawns a process but writes no files.
 ### #cli
 - Open [**CLI exposes five thin commands and no plan-management surface**](map-cli-exposes-only-init-and-serve-commands-all-visualization-management-commands-removed.md) — src/cli.ts registers init, update, export profile, serve, and validate; there are no visualization/management (status, plan) commands.
+- Open [**Strikethroo profiles**](../cli/map-strikethroo-profiles.md) — Portable setup packages that seed a workspace config/ tree once, through init or update --profile, and that export profile produces.
 - Open [**Rebuild dist/ before running the suite — integration tests exec the compiled CLI**](../testing/practice-rebuild-dist-before-running-the-suite-integration-tests-exec-the-compiled-cli.md) — cli.integration.test.ts shells out to dist/cli.js, so a stale dist/ makes the suite fail against source that is already correct.
-- Open [**Use resolveWorkspaceRoot, not findStrikethrooRoot, outside skill bundles**](practice-use-resolveworkspaceroot-not-findstrikethrooroot-outside-skill-bundles.md) — findStrikethrooRoot calls process.exit(1) on schema-version skew; resolveWorkspaceRoot returns a typed result and never exits.
 ### #config-yaml
 - Open [**config.yaml is local, and empty means unconfigured**](practice-config-yaml-is-local-and-empty-means-unconfigured.md) — Init tracks config.yaml but gitignores it. hasYamlContent is duplicated in the SPA; change both.
 - Open [**Never use reasoning effort max in default routing profiles**](practice-never-use-reasoning-effort-max-in-default-routing-profiles.md) — The shipped config template caps reasoning effort at xhigh, for routing targets and harness cli_args defaults alike. Never max.

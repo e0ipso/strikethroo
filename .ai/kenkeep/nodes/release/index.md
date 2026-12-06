@@ -57,8 +57,9 @@ _None._
 ### #build-artifacts
 - Open [**Use git rm -r for tracked skill output dirs, not rm -rf**](practice-use-git-rm-r-for-tracked-skill-output-dirs-not-rm-rf.md) — The root skills/ mirror is tracked generated output. Removing tracked generated files requires staging the deletion (git rm -r), not rm -rf; for the mirror, the release rebuild's --clean wipe handles this.
 ### #ci
-- Open [**Use committed fixture workspaces, not the live gitignored .ai/strikethroo/ tree**](../testing/practice-use-committed-fixture-workspaces-not-the-live-ai-strikethroo-tree.md) — Capture, integration, and e2e must use committed fixture workspaces — not the live gitignored .ai/strikethroo/ tree that breaks CI and capture determinism.
 - Open [**Release workflow splits verify from publish**](practice-release-workflow-splits-verify-from-publish.md) — Tests run read-only with no secrets; publishing uses npm trusted publishing. Actions are SHA-pinned.
+- Open [**Merge a PR to main only after Test and Lint passes on the tested head**](../git/practice-merge-a-pr-to-main-only-after-test-and-lint-passes-on-the-tested-head.md) — Wait for the Test and Lint check, then merge the exact tested commit; confirm the branch has no unpushed commits under it.
+- Open [**Use committed fixture workspaces, not the live gitignored .ai/strikethroo/ tree**](../testing/practice-use-committed-fixture-workspaces-not-the-live-ai-strikethroo-tree.md) — Capture, integration, and e2e must use committed fixture workspaces — not the live gitignored .ai/strikethroo/ tree that breaks CI and capture determinism.
 ### #config
 - Open [**.releaserc.json repositoryUrl must match current GitHub repo slug**](map-releaserc-json-repositoryurl-must-match-current-github-repo-slug.md) — .releaserc.json's repositoryUrl feeds @semantic-release/github; it must match the current GitHub repo slug or releases fail.
 - Open [**ESLint config: eslint.config.mjs (flat config, ESLint 9)**](../tooling/map-eslint-config-eslint-config-mjs-flat-config-eslint-9.md) — The active ESLint config is eslint.config.mjs (flat config, ESLint 9). A legacy .eslintrc.js at the repo root is dead cruft ignored by ESLint 9.

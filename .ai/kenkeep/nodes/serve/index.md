@@ -91,6 +91,7 @@ _None._
 - Open [**Web routes and API resolve plans by composite {id}--{slug} directory name, not numeric id alone**](practice-web-routes-and-api-resolve-plans-by-composite-id-slug-directory-name-not-numeric.md) — The serve API and SPA router use the composite {id}--{slug} directory name as the routing key. Numeric-only URLs 404. The numeric id is display/sort only.
 ### #profiles
 - Open [**Strikethroo profile packages tolerate inert package-root extras**](practice-strikethroo-profile-packages-tolerate-inert-package-root-extras.md) — validateProfilePackage scopes to profile.yaml plus config/; entries at the package root are accepted and are never copied, hash-tracked, or executed.
+- Open [**Strikethroo profiles**](../cli/map-strikethroo-profiles.md) — Portable setup packages that seed a workspace config/ tree once, through init or update --profile, and that export profile produces.
 ### #project
 - Open [**GET /api/capabilities returns project name and path via deriveProject()**](map-get-api-capabilities-returns-project-name-and-path-via-deriveproject.md) — The capabilities endpoint exposes { selfReview, readOnly, project: { name, path } }. deriveProject(root) resolves the project directory two levels up from the .ai/strikethroo root.
 ### #routing

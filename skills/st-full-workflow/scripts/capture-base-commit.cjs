@@ -5,10 +5,6 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
     for (let key of __getOwnPropNames(from))
@@ -25,17 +21,8 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // src/skill-scripts/capture-base-commit.ts
-var capture_base_commit_exports = {};
-__export(capture_base_commit_exports, {
-  _isGitRepo: () => _isGitRepo,
-  _isValidSha: () => _isValidSha,
-  _readExistingBaseCommit: () => readBaseCommit,
-  main: () => main
-});
-module.exports = __toCommonJS(capture_base_commit_exports);
 var fs5 = __toESM(require("fs"));
 var path4 = __toESM(require("path"));
 
@@ -58,41 +45,38 @@ var execGit = (args, opts = {}) => {
     return null;
   }
 };
+var isGitRepository = () => execGit(["rev-parse", "--is-inside-work-tree"]) === "true";
+var isCommitSha = (value) => typeof value === "string" && /^[0-9a-f]{40}$/i.test(value);
 var readBaseCommit = (filePath) => {
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    if (parsed && typeof parsed === "object") {
-      const candidate = parsed.baseCommit;
-      if (typeof candidate === "string" && /^[0-9a-f]{40}$/i.test(candidate)) return candidate;
-    }
+    const candidate = parsed?.baseCommit;
+    return isCommitSha(candidate) ? candidate : null;
   } catch {
+    return null;
   }
-  return null;
 };
 
 // src/skill-scripts/shared/plan-resolve.ts
-var fs4 = __toESM(require("fs"));
 var path3 = __toESM(require("path"));
 
 // src/skill-scripts/shared/root.ts
 var fs2 = __toESM(require("fs"));
 var path = __toESM(require("path"));
 var EXPECTED_SCHEMA = true ? 4 : 4;
-var isValidStrikethrooRoot = (strikethrooPath) => {
+var isStrikethrooRootDir = (strikethrooPath, requireVersion = true) => {
   try {
-    if (!fs2.existsSync(strikethrooPath)) return false;
     if (!fs2.lstatSync(strikethrooPath).isDirectory()) return false;
     const metadataPath = path.join(strikethrooPath, ".init-metadata.json");
-    if (!fs2.existsSync(metadataPath)) return false;
     const metadata = JSON.parse(fs2.readFileSync(metadataPath, "utf8"));
-    return metadata && typeof metadata === "object" && "version" in metadata;
-  } catch (_err) {
+    return typeof metadata === "object" && metadata !== null && (!requireVersion || "version" in metadata);
+  } catch {
     return false;
   }
 };
 var getStrikethrooAt = (directory) => {
   const strikethrooPath = path.join(directory, ".ai", "strikethroo");
-  return isValidStrikethrooRoot(strikethrooPath) ? strikethrooPath : null;
+  return isStrikethrooRootDir(strikethrooPath) ? strikethrooPath : null;
 };
 var checkWorkspaceSchema = (strikethrooRoot) => {
   let metadata;
@@ -135,7 +119,7 @@ var findStrikethrooRoot = (startPath = process.cwd()) => {
 };
 
 // src/skill-scripts/shared/plan-scan.ts
-var fs3 = __toESM(require("fs"));
+var fs4 = __toESM(require("fs"));
 var path2 = __toESM(require("path"));
 
 // node_modules/js-yaml/dist/js-yaml.mjs
@@ -2597,15 +2581,31 @@ var CHOMPING_CLIP = CHOMPING_MODE.CLIP;
 var CHOMPING_STRIP = CHOMPING_MODE.STRIP;
 var CHOMPING_KEEP = CHOMPING_MODE.KEEP;
 
+// src/skill-scripts/shared/primitives.ts
+var fs3 = __toESM(require("fs"));
+var isObjectRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainRecord = (value) => {
+  if (!isObjectRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+var readTextOrNull = (filePath) => {
+  try {
+    return fs3.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+};
+function emitJsonLine(result, exitCode) {
+  process.stdout.write(`${JSON.stringify(result)}
+`);
+  process.exit(exitCode);
+}
+
 // src/skill-scripts/shared/task-frontmatter.ts
 var MAX_FRONTMATTER_BYTES = 64 * 1024;
 var OPENING_FENCE = /^---([^\r\n]*)\r?\n/;
 var CLOSING_FENCE = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m;
-var isPlainObject2 = (value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 var hasYamlContent = (block) => block.split(/\r?\n/).some((line) => {
   const trimmed = line.trim();
   return trimmed !== "" && !trimmed.startsWith("#");
@@ -2652,7 +2652,7 @@ var readYamlFrontmatter = (markdown) => {
       reason: `Frontmatter is not valid YAML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`
     };
   }
-  if (!isPlainObject2(parsed)) {
+  if (!isPlainRecord(parsed)) {
     return { kind: "invalid", reason: "Frontmatter must be a YAML mapping." };
   }
   return { kind: "data", data: parsed };
@@ -2671,7 +2671,6 @@ var extractPlanId = (content, _filePath) => {
 var idFromName = (name) => parseInteger(/^(?:plan-)?(\d+)--/.exec(name)?.[1]) ?? null;
 
 // src/skill-scripts/shared/plan-scan.ts
-var PLAN_EXTENSIONS = [".md"];
 var discoverPlanId = (content, file) => {
   const id = extractPlanId(content, file);
   if (id !== null) return id;
@@ -2679,40 +2678,27 @@ var discoverPlanId = (content, file) => {
   if (!/^plan(?:-.*)?\.md$/.test(name) || splitFrontmatter(content).kind !== "block") return null;
   return idFromName(path2.basename(path2.dirname(file))) ?? idFromName(name);
 };
-var scanPlanDir = (planDirPath, dirName, isArchive) => {
-  let entries;
+var entriesOf = (dir) => {
   try {
-    entries = fs3.readdirSync(planDirPath, { withFileTypes: true });
-  } catch (_err) {
+    return fs4.readdirSync(dir, { withFileTypes: true });
+  } catch {
     return [];
   }
-  return entries.filter((e) => e.isFile() && PLAN_EXTENSIONS.some((ext) => e.name.endsWith(ext))).flatMap((e) => {
-    const filePath = path2.join(planDirPath, e.name);
-    try {
-      const content = fs3.readFileSync(filePath, "utf8");
-      const id = discoverPlanId(content, filePath);
-      if (id === null) return [];
-      return [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
-    } catch (_err) {
-      return [];
-    }
-  });
 };
+var scanPlanDir = (planDirPath, dirName, isArchive) => entriesOf(planDirPath).filter((e) => e.isFile() && e.name.endsWith(".md")).flatMap((e) => {
+  const filePath = path2.join(planDirPath, e.name);
+  const content = readTextOrNull(filePath);
+  const id = content === null ? null : discoverPlanId(content, filePath);
+  return id === null ? [] : [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
+});
 var getAllPlans = (taskManagerRoot) => {
   const sources = [
     { dir: path2.join(taskManagerRoot, "plans"), isArchive: false },
     { dir: path2.join(taskManagerRoot, "archive"), isArchive: true }
   ];
-  return sources.flatMap(({ dir, isArchive }) => {
-    if (!fs3.existsSync(dir)) return [];
-    let entries;
-    try {
-      entries = fs3.readdirSync(dir, { withFileTypes: true });
-    } catch (_err) {
-      return [];
-    }
-    return entries.filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive));
-  });
+  return sources.flatMap(
+    ({ dir, isArchive }) => entriesOf(dir).filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive))
+  );
 };
 
 // src/skill-scripts/shared/plan-resolve.ts
@@ -2723,18 +2709,6 @@ var _classifyPlanInput = (input, isAbsolute2 = path3.isAbsolute) => {
   const planId = parseInt(candidate, 10);
   return Number.isNaN(planId) ? { kind: "invalid" } : { kind: "id", planId };
 };
-var isValidRootDir = (strikethrooPath) => {
-  try {
-    if (!fs4.existsSync(strikethrooPath)) return false;
-    if (!fs4.lstatSync(strikethrooPath).isDirectory()) return false;
-    const metadataPath = path3.join(strikethrooPath, ".init-metadata.json");
-    if (!fs4.existsSync(metadataPath)) return false;
-    const metadata = JSON.parse(fs4.readFileSync(metadataPath, "utf8"));
-    return typeof metadata === "object" && metadata !== null;
-  } catch (_err) {
-    return false;
-  }
-};
 var checkStandardRootShortcut = (filePath) => {
   const planDir = path3.dirname(filePath);
   const parentDir = path3.dirname(planDir);
@@ -2744,7 +2718,7 @@ var checkStandardRootShortcut = (filePath) => {
   if (path3.basename(possibleRoot) !== "strikethroo") return null;
   const dotAiDir = path3.dirname(possibleRoot);
   if (path3.basename(dotAiDir) !== ".ai") return null;
-  return isValidRootDir(possibleRoot) ? possibleRoot : null;
+  return isStrikethrooRootDir(possibleRoot, false) ? possibleRoot : null;
 };
 var discoverRootForPlanFile = (planFile) => checkStandardRootShortcut(planFile) ?? discoverStrikethrooRoot(path3.dirname(planFile));
 var locateRootForPlanFile = (planFile) => {
@@ -2753,12 +2727,8 @@ var locateRootForPlanFile = (planFile) => {
   return root;
 };
 var resolveByPath = (absolutePath) => {
-  let content;
-  try {
-    content = fs4.readFileSync(absolutePath, "utf8");
-  } catch (_err) {
-    return null;
-  }
+  const content = readTextOrNull(absolutePath);
+  if (content === null) return null;
   const planId = discoverPlanId(content, absolutePath);
   if (planId === null) return null;
   const tmRoot = locateRootForPlanFile(absolutePath);
@@ -2795,20 +2765,15 @@ var resolvePlan = (input, startPath = process.cwd()) => {
 };
 
 // src/skill-scripts/capture-base-commit.ts
-var SHA_RE = /^[0-9a-f]{40}$/i;
-var emit = (result, exitCode) => {
-  process.stdout.write(`${JSON.stringify(result)}
-`);
-  process.exit(exitCode);
-};
-var _isGitRepo = () => execGit(["rev-parse", "--is-inside-work-tree"]) === "true";
-var _isValidSha = (value) => typeof value === "string" && SHA_RE.test(value);
+function emit(result, exitCode) {
+  emitJsonLine(result, exitCode);
+}
 var main = (startPath = process.cwd()) => {
-  if (!_isGitRepo()) {
+  if (!isGitRepository()) {
     emit({ kind: "skipped", reason: "not-a-git-repository" }, 0);
   }
   const head = execGit(["rev-parse", "HEAD"]);
-  if (!_isValidSha(head)) {
+  if (!isCommitSha(head)) {
     emit({ kind: "skipped", reason: "no-commits" }, 0);
   }
   const inputId = process.argv[2] ?? "";
@@ -2836,13 +2801,6 @@ var main = (startPath = process.cwd()) => {
 if (require.main === module) {
   main();
 }
-// Annotate the CommonJS export names for ESM import in node:
-0 && (module.exports = {
-  _isGitRepo,
-  _isValidSha,
-  _readExistingBaseCommit,
-  main
-});
 /*! Bundled license information:
 
 js-yaml/dist/js-yaml.mjs:

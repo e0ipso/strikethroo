@@ -5,10 +5,6 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
     for (let key of __getOwnPropNames(from))
@@ -25,39 +21,30 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // src/skill-scripts/check-task-dependencies.ts
-var check_task_dependencies_exports = {};
-__export(check_task_dependencies_exports, {
-  _main: () => _main
-});
-module.exports = __toCommonJS(check_task_dependencies_exports);
 var path5 = __toESM(require("path"));
 
 // src/skill-scripts/shared/plan-resolve.ts
-var fs3 = __toESM(require("fs"));
 var path3 = __toESM(require("path"));
 
 // src/skill-scripts/shared/root.ts
 var fs = __toESM(require("fs"));
 var path = __toESM(require("path"));
 var EXPECTED_SCHEMA = true ? 4 : 4;
-var isValidStrikethrooRoot = (strikethrooPath) => {
+var isStrikethrooRootDir = (strikethrooPath, requireVersion = true) => {
   try {
-    if (!fs.existsSync(strikethrooPath)) return false;
     if (!fs.lstatSync(strikethrooPath).isDirectory()) return false;
     const metadataPath = path.join(strikethrooPath, ".init-metadata.json");
-    if (!fs.existsSync(metadataPath)) return false;
     const metadata = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
-    return metadata && typeof metadata === "object" && "version" in metadata;
-  } catch (_err) {
+    return typeof metadata === "object" && metadata !== null && (!requireVersion || "version" in metadata);
+  } catch {
     return false;
   }
 };
 var getStrikethrooAt = (directory) => {
   const strikethrooPath = path.join(directory, ".ai", "strikethroo");
-  return isValidStrikethrooRoot(strikethrooPath) ? strikethrooPath : null;
+  return isStrikethrooRootDir(strikethrooPath) ? strikethrooPath : null;
 };
 var checkWorkspaceSchema = (strikethrooRoot) => {
   let metadata;
@@ -100,7 +87,7 @@ var findStrikethrooRoot = (startPath = process.cwd()) => {
 };
 
 // src/skill-scripts/shared/plan-scan.ts
-var fs2 = __toESM(require("fs"));
+var fs3 = __toESM(require("fs"));
 var path2 = __toESM(require("path"));
 
 // node_modules/js-yaml/dist/js-yaml.mjs
@@ -2562,15 +2549,26 @@ var CHOMPING_CLIP = CHOMPING_MODE.CLIP;
 var CHOMPING_STRIP = CHOMPING_MODE.STRIP;
 var CHOMPING_KEEP = CHOMPING_MODE.KEEP;
 
+// src/skill-scripts/shared/primitives.ts
+var fs2 = __toESM(require("fs"));
+var isObjectRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainRecord = (value) => {
+  if (!isObjectRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+var readTextOrNull = (filePath) => {
+  try {
+    return fs2.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+};
+
 // src/skill-scripts/shared/task-frontmatter.ts
 var MAX_FRONTMATTER_BYTES = 64 * 1024;
 var OPENING_FENCE = /^---([^\r\n]*)\r?\n/;
 var CLOSING_FENCE = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m;
-var isPlainObject2 = (value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 var hasYamlContent = (block) => block.split(/\r?\n/).some((line) => {
   const trimmed = line.trim();
   return trimmed !== "" && !trimmed.startsWith("#");
@@ -2617,7 +2615,7 @@ var readYamlFrontmatter = (markdown) => {
       reason: `Frontmatter is not valid YAML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`
     };
   }
-  if (!isPlainObject2(parsed)) {
+  if (!isPlainRecord(parsed)) {
     return { kind: "invalid", reason: "Frontmatter must be a YAML mapping." };
   }
   return { kind: "data", data: parsed };
@@ -2636,7 +2634,6 @@ var extractPlanId = (content, _filePath) => {
 var idFromName = (name) => parseInteger(/^(?:plan-)?(\d+)--/.exec(name)?.[1]) ?? null;
 
 // src/skill-scripts/shared/plan-scan.ts
-var PLAN_EXTENSIONS = [".md"];
 var discoverPlanId = (content, file) => {
   const id = extractPlanId(content, file);
   if (id !== null) return id;
@@ -2644,40 +2641,27 @@ var discoverPlanId = (content, file) => {
   if (!/^plan(?:-.*)?\.md$/.test(name) || splitFrontmatter(content).kind !== "block") return null;
   return idFromName(path2.basename(path2.dirname(file))) ?? idFromName(name);
 };
-var scanPlanDir = (planDirPath, dirName, isArchive) => {
-  let entries;
+var entriesOf = (dir) => {
   try {
-    entries = fs2.readdirSync(planDirPath, { withFileTypes: true });
-  } catch (_err) {
+    return fs3.readdirSync(dir, { withFileTypes: true });
+  } catch {
     return [];
   }
-  return entries.filter((e) => e.isFile() && PLAN_EXTENSIONS.some((ext) => e.name.endsWith(ext))).flatMap((e) => {
-    const filePath = path2.join(planDirPath, e.name);
-    try {
-      const content = fs2.readFileSync(filePath, "utf8");
-      const id = discoverPlanId(content, filePath);
-      if (id === null) return [];
-      return [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
-    } catch (_err) {
-      return [];
-    }
-  });
 };
+var scanPlanDir = (planDirPath, dirName, isArchive) => entriesOf(planDirPath).filter((e) => e.isFile() && e.name.endsWith(".md")).flatMap((e) => {
+  const filePath = path2.join(planDirPath, e.name);
+  const content = readTextOrNull(filePath);
+  const id = content === null ? null : discoverPlanId(content, filePath);
+  return id === null ? [] : [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
+});
 var getAllPlans = (taskManagerRoot) => {
   const sources = [
     { dir: path2.join(taskManagerRoot, "plans"), isArchive: false },
     { dir: path2.join(taskManagerRoot, "archive"), isArchive: true }
   ];
-  return sources.flatMap(({ dir, isArchive }) => {
-    if (!fs2.existsSync(dir)) return [];
-    let entries;
-    try {
-      entries = fs2.readdirSync(dir, { withFileTypes: true });
-    } catch (_err) {
-      return [];
-    }
-    return entries.filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive));
-  });
+  return sources.flatMap(
+    ({ dir, isArchive }) => entriesOf(dir).filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive))
+  );
 };
 
 // src/skill-scripts/shared/plan-resolve.ts
@@ -2688,18 +2672,6 @@ var _classifyPlanInput = (input, isAbsolute2 = path3.isAbsolute) => {
   const planId = parseInt(candidate, 10);
   return Number.isNaN(planId) ? { kind: "invalid" } : { kind: "id", planId };
 };
-var isValidRootDir = (strikethrooPath) => {
-  try {
-    if (!fs3.existsSync(strikethrooPath)) return false;
-    if (!fs3.lstatSync(strikethrooPath).isDirectory()) return false;
-    const metadataPath = path3.join(strikethrooPath, ".init-metadata.json");
-    if (!fs3.existsSync(metadataPath)) return false;
-    const metadata = JSON.parse(fs3.readFileSync(metadataPath, "utf8"));
-    return typeof metadata === "object" && metadata !== null;
-  } catch (_err) {
-    return false;
-  }
-};
 var checkStandardRootShortcut = (filePath) => {
   const planDir = path3.dirname(filePath);
   const parentDir = path3.dirname(planDir);
@@ -2709,7 +2681,7 @@ var checkStandardRootShortcut = (filePath) => {
   if (path3.basename(possibleRoot) !== "strikethroo") return null;
   const dotAiDir = path3.dirname(possibleRoot);
   if (path3.basename(dotAiDir) !== ".ai") return null;
-  return isValidRootDir(possibleRoot) ? possibleRoot : null;
+  return isStrikethrooRootDir(possibleRoot, false) ? possibleRoot : null;
 };
 var discoverRootForPlanFile = (planFile) => checkStandardRootShortcut(planFile) ?? discoverStrikethrooRoot(path3.dirname(planFile));
 var locateRootForPlanFile = (planFile) => {
@@ -2718,12 +2690,8 @@ var locateRootForPlanFile = (planFile) => {
   return root;
 };
 var resolveByPath = (absolutePath) => {
-  let content;
-  try {
-    content = fs3.readFileSync(absolutePath, "utf8");
-  } catch (_err) {
-    return null;
-  }
+  const content = readTextOrNull(absolutePath);
+  if (content === null) return null;
   const planId = discoverPlanId(content, absolutePath);
   if (planId === null) return null;
   const tmRoot = locateRootForPlanFile(absolutePath);
@@ -2764,20 +2732,19 @@ var fs4 = __toESM(require("fs"));
 var path4 = __toESM(require("path"));
 var findTaskFile = (planDir, taskId) => {
   const taskDir = path4.join(planDir, "tasks");
-  if (!fs4.existsSync(taskDir)) return null;
   const idStr = String(taskId);
   const variations = [idStr, idStr.padStart(2, "0"), idStr.replace(/^0+/, "") || "0"];
-  const uniqueVariations = [...new Set(variations)];
+  let files;
   try {
-    const files = fs4.readdirSync(taskDir);
-    return uniqueVariations.reduce((acc, v) => {
-      if (acc) return acc;
-      const match = files.find((f) => f.startsWith(`${v}--`) && f.endsWith(".md"));
-      return match ? path4.join(taskDir, match) : null;
-    }, null) ?? null;
-  } catch (_err) {
+    files = fs4.readdirSync(taskDir);
+  } catch {
     return null;
   }
+  for (const v of variations) {
+    const match = files.find((f) => f.startsWith(`${v}--`) && f.endsWith(".md"));
+    if (match) return path4.join(taskDir, match);
+  }
+  return null;
 };
 var TASK_STATUSES = [
   "pending",
@@ -2871,13 +2838,6 @@ var readTaskMetadata = (markdown) => {
   }
   return { kind: "metadata", metadata: { status, dependencies: ids } };
 };
-var readDocument2 = (file) => {
-  try {
-    return fs4.readFileSync(file, "utf8");
-  } catch (_err) {
-    return null;
-  }
-};
 var inspectTaskReadiness = (planDir, taskId) => {
   const idLabel = String(taskId);
   const issue = (kind, detail) => ({
@@ -2893,7 +2853,7 @@ var inspectTaskReadiness = (planDir, taskId) => {
     issues: [issue(kind, detail)]
   });
   if (!taskFile) return rejected("missing", "task file not found");
-  const taskContent = readDocument2(taskFile);
+  const taskContent = readTextOrNull(taskFile);
   if (taskContent === null) return rejected("invalid-metadata", "task file could not be read");
   const task = readTaskMetadata(taskContent);
   if (task.kind === "rejected") return rejected("invalid-metadata", task.reason);
@@ -2909,7 +2869,7 @@ var inspectTaskReadiness = (planDir, taskId) => {
       issues.push(issue("unresolved-dependency", `dependency ${depId} not found`));
       continue;
     }
-    const depContent = readDocument2(depFile);
+    const depContent = readTextOrNull(depFile);
     if (depContent === null) {
       issues.push(issue("unresolved-dependency", `dependency ${depId} could not be read`));
       continue;
@@ -2931,22 +2891,15 @@ var inspectTaskReadiness = (planDir, taskId) => {
   return { taskFile, dependencies, issues };
 };
 
+// src/skill-scripts/shared/console-output.ts
+var printError = (message) => console.error(`ERROR: ${message}`);
+var printSuccess = (message) => console.log(`\u2713 ${message}`);
+var printWarning = (message) => console.log(`\u26A0 ${message}`);
+
 // src/skill-scripts/check-task-dependencies.ts
-var _printError = (message) => {
-  console.error(`ERROR: ${message}`);
-};
-var _printSuccess = (message) => {
-  console.log(`\u2713 ${message}`);
-};
-var _printWarning = (message) => {
-  console.log(`\u26A0 ${message}`);
-};
-var _printInfo = (message) => {
-  console.log(message);
-};
 var _main = (startPath = process.cwd()) => {
   if (process.argv.length !== 4) {
-    _printError("Invalid number of arguments");
+    printError("Invalid number of arguments");
     console.log("Usage: node check-task-dependencies.cjs <plan-id-or-path> <task-id>");
     console.log("Example: node check-task-dependencies.cjs 16 03");
     process.exit(1);
@@ -2954,77 +2907,67 @@ var _main = (startPath = process.cwd()) => {
   const inputId = process.argv[2];
   const taskId = process.argv[3];
   if (!inputId || !taskId) {
-    _printError("Invalid arguments");
+    printError("Invalid arguments");
     process.exit(1);
   }
   const resolved = resolvePlan(inputId, startPath);
   if (!resolved) {
-    _printError(`Plan "${inputId}" not found or invalid`);
+    printError(`Plan "${inputId}" not found or invalid`);
     process.exit(1);
   }
   const { planDir, planId } = resolved;
-  _printInfo(`Found plan directory: ${planDir}`);
+  console.log(`Found plan directory: ${planDir}`);
   const { taskFile, dependencies, issues } = inspectTaskReadiness(planDir, taskId);
   if (!taskFile) {
-    _printError(`Task with ID ${taskId} not found in plan ${planId}`);
+    printError(`Task with ID ${taskId} not found in plan ${planId}`);
     process.exit(1);
   }
-  _printInfo(`Checking task: ${path5.basename(taskFile)}`);
+  console.log(`Checking task: ${path5.basename(taskFile)}`);
   console.log("");
   const dependencyIssues = issues.filter((issue) => issue.kind === "unresolved-dependency");
   const blockingIssues = issues.filter((issue) => issue.kind !== "unresolved-dependency");
   if (blockingIssues.length > 0) {
-    for (const issue of blockingIssues) {
-      _printError(issue.detail);
-    }
+    blockingIssues.forEach((issue) => printError(issue.detail));
     process.exit(1);
   }
   if (dependencies.length === 0) {
-    _printSuccess("Task has no dependencies - ready to execute!");
+    printSuccess("Task has no dependencies - ready to execute!");
     process.exit(0);
   }
-  _printInfo("Task dependencies found:");
-  dependencies.forEach(({ taskId: taskId2 }) => {
-    console.log(`  - Task ${taskId2}`);
-  });
+  console.log("Task dependencies found:");
+  dependencies.forEach((dependency) => console.log(`  - Task ${dependency.taskId}`));
   console.log("");
-  _printInfo("Checking dependency status...");
+  console.log("Checking dependency status...");
   console.log("");
   let resolvedCount = 0;
   for (const { taskId: depId, status: depStatus } of dependencies) {
     if (depStatus === "completed") {
-      _printSuccess(`Task ${depId} - Status: completed \u2713`);
+      printSuccess(`Task ${depId} - Status: completed \u2713`);
       resolvedCount++;
     } else {
-      _printWarning(`Task ${depId} - Status: ${depStatus ?? "unknown"} \u2717`);
+      printWarning(`Task ${depId} - Status: ${depStatus ?? "unknown"} \u2717`);
     }
   }
   console.log("");
-  _printInfo("=========================================");
-  _printInfo("Dependency Check Summary");
-  _printInfo("=========================================");
-  _printInfo(`Total dependencies: ${dependencies.length}`);
-  _printInfo(`Resolved: ${resolvedCount}`);
-  _printInfo(`Unresolved: ${dependencies.length - resolvedCount}`);
+  console.log("=========================================");
+  console.log("Dependency Check Summary");
+  console.log("=========================================");
+  console.log(`Total dependencies: ${dependencies.length}`);
+  console.log(`Resolved: ${resolvedCount}`);
+  console.log(`Unresolved: ${dependencies.length - resolvedCount}`);
   console.log("");
   if (dependencyIssues.length === 0) {
-    _printSuccess(`All dependencies are resolved! Task ${taskId} is ready to execute.`);
+    printSuccess(`All dependencies are resolved! Task ${taskId} is ready to execute.`);
     process.exit(0);
   }
-  _printError(`Task ${taskId} has unresolved dependencies:`);
-  dependencyIssues.forEach((issue) => {
-    console.log(issue.detail);
-  });
-  _printInfo("Please complete the dependencies before executing this task.");
+  printError(`Task ${taskId} has unresolved dependencies:`);
+  dependencyIssues.forEach((issue) => console.log(issue.detail));
+  console.log("Please complete the dependencies before executing this task.");
   process.exit(1);
 };
 if (require.main === module) {
   _main();
 }
-// Annotate the CommonJS export names for ESM import in node:
-0 && (module.exports = {
-  _main
-});
 /*! Bundled license information:
 
 js-yaml/dist/js-yaml.mjs:

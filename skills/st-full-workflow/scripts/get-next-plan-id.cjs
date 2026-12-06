@@ -5,10 +5,6 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
     for (let key of __getOwnPropNames(from))
@@ -25,34 +21,24 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
-
-// src/skill-scripts/get-next-plan-id.ts
-var get_next_plan_id_exports = {};
-__export(get_next_plan_id_exports, {
-  main: () => main
-});
-module.exports = __toCommonJS(get_next_plan_id_exports);
 
 // src/skill-scripts/shared/root.ts
 var fs = __toESM(require("fs"));
 var path = __toESM(require("path"));
 var EXPECTED_SCHEMA = true ? 4 : 4;
-var isValidStrikethrooRoot = (strikethrooPath) => {
+var isStrikethrooRootDir = (strikethrooPath, requireVersion = true) => {
   try {
-    if (!fs.existsSync(strikethrooPath)) return false;
     if (!fs.lstatSync(strikethrooPath).isDirectory()) return false;
     const metadataPath = path.join(strikethrooPath, ".init-metadata.json");
-    if (!fs.existsSync(metadataPath)) return false;
     const metadata = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
-    return metadata && typeof metadata === "object" && "version" in metadata;
-  } catch (_err) {
+    return typeof metadata === "object" && metadata !== null && (!requireVersion || "version" in metadata);
+  } catch {
     return false;
   }
 };
 var getStrikethrooAt = (directory) => {
   const strikethrooPath = path.join(directory, ".ai", "strikethroo");
-  return isValidStrikethrooRoot(strikethrooPath) ? strikethrooPath : null;
+  return isStrikethrooRootDir(strikethrooPath) ? strikethrooPath : null;
 };
 var checkWorkspaceSchema = (strikethrooRoot) => {
   let metadata;
@@ -95,6 +81,10 @@ var findStrikethrooRoot = (startPath = process.cwd()) => {
 };
 
 // src/skill-scripts/shared/plan-scan.ts
+var fs3 = __toESM(require("fs"));
+var path3 = __toESM(require("path"));
+
+// src/skill-scripts/shared/frontmatter.ts
 var fs2 = __toESM(require("fs"));
 var path2 = __toESM(require("path"));
 
@@ -2557,15 +2547,18 @@ var CHOMPING_CLIP = CHOMPING_MODE.CLIP;
 var CHOMPING_STRIP = CHOMPING_MODE.STRIP;
 var CHOMPING_KEEP = CHOMPING_MODE.KEEP;
 
+// src/skill-scripts/shared/primitives.ts
+var isObjectRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainRecord = (value) => {
+  if (!isObjectRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
 // src/skill-scripts/shared/task-frontmatter.ts
 var MAX_FRONTMATTER_BYTES = 64 * 1024;
 var OPENING_FENCE = /^---([^\r\n]*)\r?\n/;
 var CLOSING_FENCE = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m;
-var isPlainObject2 = (value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 var hasYamlContent = (block) => block.split(/\r?\n/).some((line) => {
   const trimmed = line.trim();
   return trimmed !== "" && !trimmed.startsWith("#");
@@ -2612,7 +2605,7 @@ var readYamlFrontmatter = (markdown) => {
       reason: `Frontmatter is not valid YAML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`
     };
   }
-  if (!isPlainObject2(parsed)) {
+  if (!isPlainRecord(parsed)) {
     return { kind: "invalid", reason: "Frontmatter must be a YAML mapping." };
   }
   return { kind: "data", data: parsed };
@@ -2629,6 +2622,10 @@ var extractPlanId = (content, _filePath) => {
   return id !== void 0 && id >= 0 ? id : null;
 };
 var idFromName = (name) => parseInteger(/^(?:plan-)?(\d+)--/.exec(name)?.[1]) ?? null;
+var markdownFileIds = (dir) => fs2.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).flatMap((entry) => {
+  const file = path2.join(dir, entry.name);
+  return [extractPlanId(fs2.readFileSync(file, "utf8"), file), idFromName(entry.name)];
+}).filter((id) => id !== null);
 var nextIdAfter = (ids) => {
   let max = 0;
   for (const id of ids) max = Math.max(max, id);
@@ -2641,21 +2638,13 @@ var nextIdAfter = (ids) => {
 var computeNextPlanId = (taskManagerRoot) => {
   const ids = [];
   for (const source of ["plans", "archive"]) {
-    const dir = path2.join(taskManagerRoot, source);
-    if (!fs2.existsSync(dir)) continue;
-    for (const entry of fs2.readdirSync(dir, { withFileTypes: true })) {
+    const dir = path3.join(taskManagerRoot, source);
+    if (!fs3.existsSync(dir)) continue;
+    for (const entry of fs3.readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const id = idFromName(entry.name);
       if (id !== null) ids.push(id);
-      const planDir = path2.join(dir, entry.name);
-      for (const file of fs2.readdirSync(planDir, { withFileTypes: true })) {
-        if (!file.isFile() || !file.name.endsWith(".md")) continue;
-        const filePath = path2.join(planDir, file.name);
-        const metadataId = extractPlanId(fs2.readFileSync(filePath, "utf8"), filePath);
-        const nameId = idFromName(file.name);
-        if (metadataId !== null) ids.push(metadataId);
-        if (nameId !== null) ids.push(nameId);
-      }
+      ids.push(...markdownFileIds(path3.join(dir, entry.name)));
     }
   }
   return nextIdAfter(ids);
@@ -2663,13 +2652,7 @@ var computeNextPlanId = (taskManagerRoot) => {
 
 // src/skill-scripts/get-next-plan-id.ts
 var main = () => {
-  const rootArg = process.argv[2];
-  let root;
-  if (rootArg) {
-    root = rootArg;
-  } else {
-    root = findStrikethrooRoot(process.cwd());
-  }
+  const root = process.argv[2] || findStrikethrooRoot(process.cwd());
   if (!root) {
     process.stderr.write(
       "No .ai/strikethroo root found. Run this from inside an initialized strikethroo workspace.\n"
@@ -2683,10 +2666,6 @@ var main = () => {
 if (require.main === module) {
   main();
 }
-// Annotate the CommonJS export names for ESM import in node:
-0 && (module.exports = {
-  main
-});
 /*! Bundled license information:
 
 js-yaml/dist/js-yaml.mjs:

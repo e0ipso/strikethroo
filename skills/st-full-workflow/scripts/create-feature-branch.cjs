@@ -31,8 +31,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var create_feature_branch_exports = {};
 __export(create_feature_branch_exports, {
   _extractPlanName: () => _extractPlanName,
-  _sanitizeBranchName: () => _sanitizeBranchName,
-  main: () => main
+  _sanitizeBranchName: () => _sanitizeBranchName
 });
 module.exports = __toCommonJS(create_feature_branch_exports);
 var path4 = __toESM(require("path"));
@@ -55,30 +54,28 @@ var execGit = (args, opts = {}) => {
     return null;
   }
 };
+var isGitRepository = () => execGit(["rev-parse", "--is-inside-work-tree"]) === "true";
 
 // src/skill-scripts/shared/plan-resolve.ts
-var fs3 = __toESM(require("fs"));
 var path3 = __toESM(require("path"));
 
 // src/skill-scripts/shared/root.ts
 var fs = __toESM(require("fs"));
 var path = __toESM(require("path"));
 var EXPECTED_SCHEMA = true ? 4 : 4;
-var isValidStrikethrooRoot = (strikethrooPath) => {
+var isStrikethrooRootDir = (strikethrooPath, requireVersion = true) => {
   try {
-    if (!fs.existsSync(strikethrooPath)) return false;
     if (!fs.lstatSync(strikethrooPath).isDirectory()) return false;
     const metadataPath = path.join(strikethrooPath, ".init-metadata.json");
-    if (!fs.existsSync(metadataPath)) return false;
     const metadata = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
-    return metadata && typeof metadata === "object" && "version" in metadata;
-  } catch (_err) {
+    return typeof metadata === "object" && metadata !== null && (!requireVersion || "version" in metadata);
+  } catch {
     return false;
   }
 };
 var getStrikethrooAt = (directory) => {
   const strikethrooPath = path.join(directory, ".ai", "strikethroo");
-  return isValidStrikethrooRoot(strikethrooPath) ? strikethrooPath : null;
+  return isStrikethrooRootDir(strikethrooPath) ? strikethrooPath : null;
 };
 var checkWorkspaceSchema = (strikethrooRoot) => {
   let metadata;
@@ -121,7 +118,7 @@ var findStrikethrooRoot = (startPath = process.cwd()) => {
 };
 
 // src/skill-scripts/shared/plan-scan.ts
-var fs2 = __toESM(require("fs"));
+var fs3 = __toESM(require("fs"));
 var path2 = __toESM(require("path"));
 
 // node_modules/js-yaml/dist/js-yaml.mjs
@@ -2583,15 +2580,26 @@ var CHOMPING_CLIP = CHOMPING_MODE.CLIP;
 var CHOMPING_STRIP = CHOMPING_MODE.STRIP;
 var CHOMPING_KEEP = CHOMPING_MODE.KEEP;
 
+// src/skill-scripts/shared/primitives.ts
+var fs2 = __toESM(require("fs"));
+var isObjectRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainRecord = (value) => {
+  if (!isObjectRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+var readTextOrNull = (filePath) => {
+  try {
+    return fs2.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+};
+
 // src/skill-scripts/shared/task-frontmatter.ts
 var MAX_FRONTMATTER_BYTES = 64 * 1024;
 var OPENING_FENCE = /^---([^\r\n]*)\r?\n/;
 var CLOSING_FENCE = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m;
-var isPlainObject2 = (value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 var hasYamlContent = (block) => block.split(/\r?\n/).some((line) => {
   const trimmed = line.trim();
   return trimmed !== "" && !trimmed.startsWith("#");
@@ -2638,7 +2646,7 @@ var readYamlFrontmatter = (markdown) => {
       reason: `Frontmatter is not valid YAML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`
     };
   }
-  if (!isPlainObject2(parsed)) {
+  if (!isPlainRecord(parsed)) {
     return { kind: "invalid", reason: "Frontmatter must be a YAML mapping." };
   }
   return { kind: "data", data: parsed };
@@ -2657,7 +2665,6 @@ var extractPlanId = (content, _filePath) => {
 var idFromName = (name) => parseInteger(/^(?:plan-)?(\d+)--/.exec(name)?.[1]) ?? null;
 
 // src/skill-scripts/shared/plan-scan.ts
-var PLAN_EXTENSIONS = [".md"];
 var discoverPlanId = (content, file) => {
   const id = extractPlanId(content, file);
   if (id !== null) return id;
@@ -2665,40 +2672,27 @@ var discoverPlanId = (content, file) => {
   if (!/^plan(?:-.*)?\.md$/.test(name) || splitFrontmatter(content).kind !== "block") return null;
   return idFromName(path2.basename(path2.dirname(file))) ?? idFromName(name);
 };
-var scanPlanDir = (planDirPath, dirName, isArchive) => {
-  let entries;
+var entriesOf = (dir) => {
   try {
-    entries = fs2.readdirSync(planDirPath, { withFileTypes: true });
-  } catch (_err) {
+    return fs3.readdirSync(dir, { withFileTypes: true });
+  } catch {
     return [];
   }
-  return entries.filter((e) => e.isFile() && PLAN_EXTENSIONS.some((ext) => e.name.endsWith(ext))).flatMap((e) => {
-    const filePath = path2.join(planDirPath, e.name);
-    try {
-      const content = fs2.readFileSync(filePath, "utf8");
-      const id = discoverPlanId(content, filePath);
-      if (id === null) return [];
-      return [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
-    } catch (_err) {
-      return [];
-    }
-  });
 };
+var scanPlanDir = (planDirPath, dirName, isArchive) => entriesOf(planDirPath).filter((e) => e.isFile() && e.name.endsWith(".md")).flatMap((e) => {
+  const filePath = path2.join(planDirPath, e.name);
+  const content = readTextOrNull(filePath);
+  const id = content === null ? null : discoverPlanId(content, filePath);
+  return id === null ? [] : [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
+});
 var getAllPlans = (taskManagerRoot) => {
   const sources = [
     { dir: path2.join(taskManagerRoot, "plans"), isArchive: false },
     { dir: path2.join(taskManagerRoot, "archive"), isArchive: true }
   ];
-  return sources.flatMap(({ dir, isArchive }) => {
-    if (!fs2.existsSync(dir)) return [];
-    let entries;
-    try {
-      entries = fs2.readdirSync(dir, { withFileTypes: true });
-    } catch (_err) {
-      return [];
-    }
-    return entries.filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive));
-  });
+  return sources.flatMap(
+    ({ dir, isArchive }) => entriesOf(dir).filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive))
+  );
 };
 
 // src/skill-scripts/shared/plan-resolve.ts
@@ -2709,18 +2703,6 @@ var _classifyPlanInput = (input, isAbsolute2 = path3.isAbsolute) => {
   const planId = parseInt(candidate, 10);
   return Number.isNaN(planId) ? { kind: "invalid" } : { kind: "id", planId };
 };
-var isValidRootDir = (strikethrooPath) => {
-  try {
-    if (!fs3.existsSync(strikethrooPath)) return false;
-    if (!fs3.lstatSync(strikethrooPath).isDirectory()) return false;
-    const metadataPath = path3.join(strikethrooPath, ".init-metadata.json");
-    if (!fs3.existsSync(metadataPath)) return false;
-    const metadata = JSON.parse(fs3.readFileSync(metadataPath, "utf8"));
-    return typeof metadata === "object" && metadata !== null;
-  } catch (_err) {
-    return false;
-  }
-};
 var checkStandardRootShortcut = (filePath) => {
   const planDir = path3.dirname(filePath);
   const parentDir = path3.dirname(planDir);
@@ -2730,7 +2712,7 @@ var checkStandardRootShortcut = (filePath) => {
   if (path3.basename(possibleRoot) !== "strikethroo") return null;
   const dotAiDir = path3.dirname(possibleRoot);
   if (path3.basename(dotAiDir) !== ".ai") return null;
-  return isValidRootDir(possibleRoot) ? possibleRoot : null;
+  return isStrikethrooRootDir(possibleRoot, false) ? possibleRoot : null;
 };
 var discoverRootForPlanFile = (planFile) => checkStandardRootShortcut(planFile) ?? discoverStrikethrooRoot(path3.dirname(planFile));
 var locateRootForPlanFile = (planFile) => {
@@ -2739,12 +2721,8 @@ var locateRootForPlanFile = (planFile) => {
   return root;
 };
 var resolveByPath = (absolutePath) => {
-  let content;
-  try {
-    content = fs3.readFileSync(absolutePath, "utf8");
-  } catch (_err) {
-    return null;
-  }
+  const content = readTextOrNull(absolutePath);
+  if (content === null) return null;
   const planId = discoverPlanId(content, absolutePath);
   if (planId === null) return null;
   const tmRoot = locateRootForPlanFile(absolutePath);
@@ -2780,26 +2758,12 @@ var resolvePlan = (input, startPath = process.cwd()) => {
   }
 };
 
+// src/skill-scripts/shared/console-output.ts
+var printError = (message) => console.error(`ERROR: ${message}`);
+var printSuccess = (message) => console.log(`\u2713 ${message}`);
+var printWarning = (message) => console.log(`\u26A0 ${message}`);
+
 // src/skill-scripts/create-feature-branch.ts
-var _printError = (message) => {
-  console.error(`ERROR: ${message}`);
-};
-var _printSuccess = (message) => {
-  console.log(`\u2713 ${message}`);
-};
-var _printWarning = (message) => {
-  console.log(`\u26A0 ${message}`);
-};
-var _printInfo = (message) => {
-  console.log(message);
-};
-var _isGitRepo = () => {
-  const result = execGit(["rev-parse", "--is-inside-work-tree"]);
-  return result === "true";
-};
-var _getCurrentBranch = () => {
-  return execGit(["rev-parse", "--abbrev-ref", "HEAD"]);
-};
 var _getUncommittedChangesOutsideWorkspace = () => execGit(["status", "--porcelain", "--", ":(top)", ":(top,exclude).ai/strikethroo"]);
 var _branchExists = (branchName) => {
   const localMatch = execGit(["branch", "--list", branchName]);
@@ -2807,56 +2771,51 @@ var _branchExists = (branchName) => {
     const names = localMatch.split("\n").map((b) => b.trim().replace(/^\*\s*/, "")).filter(Boolean);
     if (names.includes(branchName)) return true;
   }
-  const remoteMatch = execGit(["branch", "-r", "--list", `origin/${branchName}`]);
-  if (remoteMatch && remoteMatch.trim().length > 0) return true;
-  return false;
+  return !!execGit(["branch", "-r", "--list", `origin/${branchName}`]);
 };
-var _sanitizeBranchName = (planName) => {
-  return planName.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").substring(0, 60);
-};
+var _sanitizeBranchName = (planName) => planName.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").substring(0, 60);
 var _extractPlanName = (planDir) => {
   const dirName = path4.basename(planDir);
-  const match = dirName.match(/^\d+--(.+)$/);
-  return match && match[1] ? match[1] : dirName;
+  return dirName.match(/^\d+--(.+)$/)?.[1] || dirName;
 };
 var main = (startPath = process.cwd()) => {
   if (process.argv.length < 3) {
-    _printError("Missing plan ID argument");
+    printError("Missing plan ID argument");
     console.log("Usage: node create-feature-branch.cjs <plan-id-or-path>");
     console.log("Example: node create-feature-branch.cjs 58");
     process.exit(1);
   }
   const inputId = process.argv[2];
-  if (!_isGitRepo()) {
-    _printWarning("Not a git repository");
-    _printInfo("Proceeding without creating a new branch");
+  if (!isGitRepository()) {
+    printWarning("Not a git repository");
+    console.log("Proceeding without creating a new branch");
     process.exit(0);
   }
   const resolved = resolvePlan(inputId, startPath);
   if (!resolved) {
-    _printError(`Plan "${inputId}" not found or invalid`);
+    printError(`Plan "${inputId}" not found or invalid`);
     process.exit(1);
   }
   const { planDir, planId } = resolved;
-  _printInfo(`Found plan: ${path4.basename(planDir)}`);
-  const currentBranch = _getCurrentBranch();
+  console.log(`Found plan: ${path4.basename(planDir)}`);
+  const currentBranch = execGit(["rev-parse", "--abbrev-ref", "HEAD"]);
   if (!currentBranch) {
-    _printError("Could not determine current git branch");
+    printError("Could not determine current git branch");
     process.exit(1);
   }
   if (currentBranch !== "main" && currentBranch !== "master") {
-    _printWarning(`Not on main/master branch (current: ${currentBranch})`);
-    _printInfo("Proceeding without creating a new branch");
+    printWarning(`Not on main/master branch (current: ${currentBranch})`);
+    console.log("Proceeding without creating a new branch");
     process.exit(0);
   }
   const outsideWorkspaceStatus = _getUncommittedChangesOutsideWorkspace();
   if (outsideWorkspaceStatus === null) {
-    _printError("Could not inspect git status; branch creation has been blocked");
+    printError("Could not inspect git status; branch creation has been blocked");
     process.exit(1);
   }
   if (outsideWorkspaceStatus.length > 0) {
-    _printError("Uncommitted changes detected outside .ai/strikethroo");
-    _printInfo("Commit or stash changes outside .ai/strikethroo before creating a feature branch");
+    printError("Uncommitted changes detected outside .ai/strikethroo");
+    console.log("Commit or stash changes outside .ai/strikethroo before creating a feature branch");
     process.exit(1);
   }
   const planName = _extractPlanName(planDir);
@@ -2864,24 +2823,24 @@ var main = (startPath = process.cwd()) => {
   const branchName = `feature/${planId}--${sanitizedName}`;
   if (_branchExists(branchName)) {
     if (currentBranch === branchName) {
-      _printSuccess(`Already on branch: ${branchName}`);
+      printSuccess(`Already on branch: ${branchName}`);
       process.exit(0);
     }
-    _printWarning(`Branch "${branchName}" already exists`);
+    printWarning(`Branch "${branchName}" already exists`);
     const checkoutResult = execGit(["checkout", branchName]);
     if (checkoutResult === null) {
-      _printError(`Failed to checkout branch "${branchName}"`);
+      printError(`Failed to checkout branch "${branchName}"`);
       process.exit(1);
     }
-    _printSuccess(`Switched to existing branch: ${branchName}`);
+    printSuccess(`Switched to existing branch: ${branchName}`);
     process.exit(0);
   }
   const createResult = execGit(["checkout", "-b", branchName]);
   if (createResult === null) {
-    _printError(`Failed to create branch "${branchName}"`);
+    printError(`Failed to create branch "${branchName}"`);
     process.exit(1);
   }
-  _printSuccess(`Created and switched to branch: ${branchName}`);
+  printSuccess(`Created and switched to branch: ${branchName}`);
   process.exit(0);
 };
 if (require.main === module) {
@@ -2890,8 +2849,7 @@ if (require.main === module) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   _extractPlanName,
-  _sanitizeBranchName,
-  main
+  _sanitizeBranchName
 });
 /*! Bundled license information:
 

@@ -38,28 +38,25 @@ var SUPPORTED_HARNESSES = [
 ];
 
 // src/skill-scripts/shared/plan-resolve.ts
-var fs3 = __toESM(require("fs"));
 var path3 = __toESM(require("path"));
 
 // src/skill-scripts/shared/root.ts
 var fs = __toESM(require("fs"));
 var path = __toESM(require("path"));
 var EXPECTED_SCHEMA = true ? 4 : 4;
-var isValidStrikethrooRoot = (strikethrooPath) => {
+var isStrikethrooRootDir = (strikethrooPath, requireVersion = true) => {
   try {
-    if (!fs.existsSync(strikethrooPath)) return false;
     if (!fs.lstatSync(strikethrooPath).isDirectory()) return false;
     const metadataPath = path.join(strikethrooPath, ".init-metadata.json");
-    if (!fs.existsSync(metadataPath)) return false;
     const metadata = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
-    return metadata && typeof metadata === "object" && "version" in metadata;
-  } catch (_err) {
+    return typeof metadata === "object" && metadata !== null && (!requireVersion || "version" in metadata);
+  } catch {
     return false;
   }
 };
 var getStrikethrooAt = (directory) => {
   const strikethrooPath = path.join(directory, ".ai", "strikethroo");
-  return isValidStrikethrooRoot(strikethrooPath) ? strikethrooPath : null;
+  return isStrikethrooRootDir(strikethrooPath) ? strikethrooPath : null;
 };
 var checkWorkspaceSchema = (strikethrooRoot) => {
   let metadata;
@@ -102,7 +99,7 @@ var findStrikethrooRoot = (startPath = process.cwd()) => {
 };
 
 // src/skill-scripts/shared/plan-scan.ts
-var fs2 = __toESM(require("fs"));
+var fs3 = __toESM(require("fs"));
 var path2 = __toESM(require("path"));
 
 // node_modules/js-yaml/dist/js-yaml.mjs
@@ -2564,15 +2561,33 @@ var CHOMPING_CLIP = CHOMPING_MODE.CLIP;
 var CHOMPING_STRIP = CHOMPING_MODE.STRIP;
 var CHOMPING_KEEP = CHOMPING_MODE.KEEP;
 
+// src/skill-scripts/shared/primitives.ts
+var fs2 = __toESM(require("fs"));
+var errorMessage = (error) => error instanceof Error ? error.message : String(error);
+var isObjectRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainRecord = (value) => {
+  if (!isObjectRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+var readTextOrNull = (filePath) => {
+  try {
+    return fs2.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+};
+function emitJsonLine(result, exitCode) {
+  process.stdout.write(`${JSON.stringify(result)}
+`);
+  process.exit(exitCode);
+}
+var unknownKeys = (record, allowed) => Object.keys(record).filter((key) => !allowed.includes(key));
+
 // src/skill-scripts/shared/task-frontmatter.ts
 var MAX_FRONTMATTER_BYTES = 64 * 1024;
 var OPENING_FENCE = /^---([^\r\n]*)\r?\n/;
 var CLOSING_FENCE = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m;
-var isPlainObject2 = (value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 var hasYamlContent = (block) => block.split(/\r?\n/).some((line) => {
   const trimmed = line.trim();
   return trimmed !== "" && !trimmed.startsWith("#");
@@ -2619,7 +2634,7 @@ var readYamlFrontmatter = (markdown) => {
       reason: `Frontmatter is not valid YAML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`
     };
   }
-  if (!isPlainObject2(parsed)) {
+  if (!isPlainRecord(parsed)) {
     return { kind: "invalid", reason: "Frontmatter must be a YAML mapping." };
   }
   return { kind: "data", data: parsed };
@@ -2644,7 +2659,6 @@ var extractPlanId = (content, _filePath) => {
 var idFromName = (name) => parseInteger(/^(?:plan-)?(\d+)--/.exec(name)?.[1]) ?? null;
 
 // src/skill-scripts/shared/plan-scan.ts
-var PLAN_EXTENSIONS = [".md"];
 var discoverPlanId = (content, file) => {
   const id = extractPlanId(content, file);
   if (id !== null) return id;
@@ -2652,40 +2666,27 @@ var discoverPlanId = (content, file) => {
   if (!/^plan(?:-.*)?\.md$/.test(name) || splitFrontmatter(content).kind !== "block") return null;
   return idFromName(path2.basename(path2.dirname(file))) ?? idFromName(name);
 };
-var scanPlanDir = (planDirPath, dirName, isArchive) => {
-  let entries;
+var entriesOf = (dir) => {
   try {
-    entries = fs2.readdirSync(planDirPath, { withFileTypes: true });
-  } catch (_err) {
+    return fs3.readdirSync(dir, { withFileTypes: true });
+  } catch {
     return [];
   }
-  return entries.filter((e) => e.isFile() && PLAN_EXTENSIONS.some((ext) => e.name.endsWith(ext))).flatMap((e) => {
-    const filePath = path2.join(planDirPath, e.name);
-    try {
-      const content = fs2.readFileSync(filePath, "utf8");
-      const id = discoverPlanId(content, filePath);
-      if (id === null) return [];
-      return [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
-    } catch (_err) {
-      return [];
-    }
-  });
 };
+var scanPlanDir = (planDirPath, dirName, isArchive) => entriesOf(planDirPath).filter((e) => e.isFile() && e.name.endsWith(".md")).flatMap((e) => {
+  const filePath = path2.join(planDirPath, e.name);
+  const content = readTextOrNull(filePath);
+  const id = content === null ? null : discoverPlanId(content, filePath);
+  return id === null ? [] : [{ id, file: filePath, dir: planDirPath, isArchive, name: dirName }];
+});
 var getAllPlans = (taskManagerRoot) => {
   const sources = [
     { dir: path2.join(taskManagerRoot, "plans"), isArchive: false },
     { dir: path2.join(taskManagerRoot, "archive"), isArchive: true }
   ];
-  return sources.flatMap(({ dir, isArchive }) => {
-    if (!fs2.existsSync(dir)) return [];
-    let entries;
-    try {
-      entries = fs2.readdirSync(dir, { withFileTypes: true });
-    } catch (_err) {
-      return [];
-    }
-    return entries.filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive));
-  });
+  return sources.flatMap(
+    ({ dir, isArchive }) => entriesOf(dir).filter((e) => e.isDirectory()).flatMap((e) => scanPlanDir(path2.join(dir, e.name), e.name, isArchive))
+  );
 };
 
 // src/skill-scripts/shared/plan-resolve.ts
@@ -2696,18 +2697,6 @@ var _classifyPlanInput = (input, isAbsolute2 = path3.isAbsolute) => {
   const planId = parseInt(candidate, 10);
   return Number.isNaN(planId) ? { kind: "invalid" } : { kind: "id", planId };
 };
-var isValidRootDir = (strikethrooPath) => {
-  try {
-    if (!fs3.existsSync(strikethrooPath)) return false;
-    if (!fs3.lstatSync(strikethrooPath).isDirectory()) return false;
-    const metadataPath = path3.join(strikethrooPath, ".init-metadata.json");
-    if (!fs3.existsSync(metadataPath)) return false;
-    const metadata = JSON.parse(fs3.readFileSync(metadataPath, "utf8"));
-    return typeof metadata === "object" && metadata !== null;
-  } catch (_err) {
-    return false;
-  }
-};
 var checkStandardRootShortcut = (filePath) => {
   const planDir = path3.dirname(filePath);
   const parentDir = path3.dirname(planDir);
@@ -2717,7 +2706,7 @@ var checkStandardRootShortcut = (filePath) => {
   if (path3.basename(possibleRoot) !== "strikethroo") return null;
   const dotAiDir = path3.dirname(possibleRoot);
   if (path3.basename(dotAiDir) !== ".ai") return null;
-  return isValidRootDir(possibleRoot) ? possibleRoot : null;
+  return isStrikethrooRootDir(possibleRoot, false) ? possibleRoot : null;
 };
 var discoverRootForPlanFile = (planFile) => checkStandardRootShortcut(planFile) ?? discoverStrikethrooRoot(path3.dirname(planFile));
 var locateRootForPlanFile = (planFile) => {
@@ -2726,12 +2715,8 @@ var locateRootForPlanFile = (planFile) => {
   return root;
 };
 var resolveByPath = (absolutePath) => {
-  let content;
-  try {
-    content = fs3.readFileSync(absolutePath, "utf8");
-  } catch (_err) {
-    return null;
-  }
+  const content = readTextOrNull(absolutePath);
+  if (content === null) return null;
   const planId = discoverPlanId(content, absolutePath);
   if (planId === null) return null;
   const tmRoot = locateRootForPlanFile(absolutePath);
@@ -2778,84 +2763,60 @@ var parseWorkspaceConfiguration = (contents) => {
   try {
     return { kind: "document", document: hasYamlContent(contents) ? load(contents) : {} };
   } catch (error) {
-    return {
-      kind: "invalid",
-      detail: `config.yaml is not valid YAML: ${error instanceof Error ? error.message : String(error)}`
-    };
+    return { kind: "invalid", detail: `config.yaml is not valid YAML: ${errorMessage(error)}` };
   }
 };
 
 // src/skill-scripts/shared/execution-routing.ts
 var EXECUTION_ROUTING_SECTION = "execution_routing";
-var isPlainObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
 var isExecutionProfileName = isNonEmptyString;
+var rejectInto = (errors) => (message) => {
+  errors.push(message);
+  return null;
+};
 var validateTarget = (profileName, index, raw, supportedHarnesses, errors) => {
+  const reject = rejectInto(errors);
   const label = `profile "${profileName}" models[${index}]`;
-  if (!isPlainObject3(raw)) {
-    errors.push(`${label} must be a mapping with an exact "model" string.`);
-    return null;
-  }
-  for (const key of Object.keys(raw)) {
-    if (key !== "model" && key !== "harness" && key !== "reasoning_effort") {
-      errors.push(`${label} has unknown key "${key}".`);
-      return null;
-    }
-  }
-  if (!isNonEmptyString(raw.model)) {
-    errors.push(`${label} requires a non-empty exact "model" string.`);
-    return null;
-  }
+  if (!isObjectRecord(raw))
+    return reject(`${label} must be a mapping with an exact "model" string.`);
+  const unknownTargetKey = unknownKeys(raw, ["model", "harness", "reasoning_effort"])[0];
+  if (unknownTargetKey !== void 0)
+    return reject(`${label} has unknown key "${unknownTargetKey}".`);
+  if (!isNonEmptyString(raw.model))
+    return reject(`${label} requires a non-empty exact "model" string.`);
   const target = { model: raw.model };
   if ("harness" in raw) {
-    if (!isNonEmptyString(raw.harness)) {
-      errors.push(`${label} "harness" must be a non-empty string when provided.`);
-      return null;
-    }
-    if (!supportedHarnesses.includes(raw.harness)) {
-      errors.push(`${label} harness "${raw.harness}" is not a supported harness.`);
-      return null;
-    }
+    if (!isNonEmptyString(raw.harness))
+      return reject(`${label} "harness" must be a non-empty string when provided.`);
+    if (!supportedHarnesses.includes(raw.harness))
+      return reject(`${label} harness "${raw.harness}" is not a supported harness.`);
     target.harness = raw.harness;
   }
   if ("reasoning_effort" in raw) {
-    if (!isNonEmptyString(raw.reasoning_effort)) {
-      errors.push(`${label} "reasoning_effort" must be a non-empty string when provided.`);
-      return null;
-    }
+    if (!isNonEmptyString(raw.reasoning_effort))
+      return reject(`${label} "reasoning_effort" must be a non-empty string when provided.`);
     target.reasoning_effort = raw.reasoning_effort;
   }
   return target;
 };
 var validateProfile = (name, raw, supportedHarnesses, errors) => {
-  if (!isExecutionProfileName(name)) {
-    errors.push("execution profile names must be non-empty strings.");
-    return null;
-  }
-  if (!isPlainObject3(raw)) {
-    errors.push(`profile "${name}" must be a mapping with "description" and "models".`);
-    return null;
-  }
-  if ("resolver" in raw) {
-    errors.push(
+  const reject = rejectInto(errors);
+  if (!isExecutionProfileName(name))
+    return reject("execution profile names must be non-empty strings.");
+  if (!isObjectRecord(raw))
+    return reject(`profile "${name}" must be a mapping with "description" and "models".`);
+  if ("resolver" in raw)
+    return reject(
       `profile "${name}" configures a per-profile resolver; only the single top-level "resolver" is supported.`
     );
-    return null;
-  }
-  for (const key of Object.keys(raw)) {
-    if (key !== "description" && key !== "models") {
-      errors.push(`profile "${name}" has unknown key "${key}".`);
-      return null;
-    }
-  }
-  if (!isNonEmptyString(raw.description)) {
-    errors.push(`profile "${name}" requires a non-empty LLM-facing "description".`);
-    return null;
-  }
-  if (!Array.isArray(raw.models) || raw.models.length === 0) {
-    errors.push(`profile "${name}" requires a non-empty ordered "models" array.`);
-    return null;
-  }
+  const unknownProfileKey = unknownKeys(raw, ["description", "models"])[0];
+  if (unknownProfileKey !== void 0)
+    return reject(`profile "${name}" has unknown key "${unknownProfileKey}".`);
+  if (!isNonEmptyString(raw.description))
+    return reject(`profile "${name}" requires a non-empty LLM-facing "description".`);
+  if (!Array.isArray(raw.models) || raw.models.length === 0)
+    return reject(`profile "${name}" requires a non-empty ordered "models" array.`);
   const targets = [];
   for (let i = 0; i < raw.models.length; i += 1) {
     const target = validateTarget(name, i, raw.models[i], supportedHarnesses, errors);
@@ -2876,22 +2837,21 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
   if (parsed.kind === "invalid") return { kind: "invalid", errors: [parsed.detail] };
   const { document } = parsed;
   if (document === null || document === void 0) return { kind: "disabled" };
-  if (!isPlainObject3(document)) {
+  if (!isObjectRecord(document)) {
     return { kind: "invalid", errors: ["config.yaml must be a YAML mapping."] };
   }
   const section = document[EXECUTION_ROUTING_SECTION];
   if (section === null || section === void 0) return { kind: "disabled" };
   const errors = [];
-  if (!isPlainObject3(section)) {
+  if (!isObjectRecord(section)) {
     return {
       kind: "invalid",
       errors: [`config.yaml "${EXECUTION_ROUTING_SECTION}" must be a YAML mapping.`]
     };
   }
-  for (const key of Object.keys(section)) {
-    if (key !== "enabled" && key !== "allow_external_harness_execution" && key !== "profiles" && key !== "resolver") {
-      errors.push(`${EXECUTION_ROUTING_SECTION} has unknown key "${key}".`);
-    }
+  const sectionKeys = ["enabled", "allow_external_harness_execution", "profiles", "resolver"];
+  for (const key of unknownKeys(section, sectionKeys)) {
+    errors.push(`${EXECUTION_ROUTING_SECTION} has unknown key "${key}".`);
   }
   if ("allow_external_harness_execution" in section && typeof section.allow_external_harness_execution !== "boolean") {
     errors.push(
@@ -2907,7 +2867,7 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
       return errors.length > 0 ? { kind: "invalid", errors } : { kind: "disabled" };
   }
   const rawProfiles = "profiles" in section && section.profiles == null ? {} : section.profiles;
-  if (!("profiles" in section) || !isPlainObject3(rawProfiles)) {
+  if (!("profiles" in section) || !isObjectRecord(rawProfiles)) {
     errors.push(`${EXECUTION_ROUTING_SECTION} requires a "profiles" mapping.`);
     return { kind: "invalid", errors };
   }
@@ -2919,11 +2879,11 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
   let resolverScript;
   if ("resolver" in section) {
     const resolver = section.resolver;
-    if (!isPlainObject3(resolver) || !isNonEmptyString(resolver.script)) {
+    if (!isObjectRecord(resolver) || !isNonEmptyString(resolver.script)) {
       errors.push('resolver must be a mapping with a non-empty "script" path.');
     } else {
-      for (const key of Object.keys(resolver)) {
-        if (key !== "script") errors.push(`resolver has unknown key "${key}".`);
+      for (const key of unknownKeys(resolver, ["script"])) {
+        errors.push(`resolver has unknown key "${key}".`);
       }
       resolverScript = resolver.script;
     }
@@ -2939,7 +2899,7 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
 };
 var validateAssignments = (rawMap, taskIds, profileNames) => {
   const errors = [];
-  if (!isPlainObject3(rawMap)) {
+  if (!isObjectRecord(rawMap)) {
     return {
       kind: "invalid",
       errors: ["assignment map must be a JSON object of task-ID to profile-name."]
@@ -2994,12 +2954,7 @@ var writeExecutionProfileFrontmatter = (taskMarkdown, profile) => rewriteFrontma
 });
 
 // src/skill-scripts/route-task-execution.ts
-var emit = (result, exitCode) => {
-  process.stdout.write(`${JSON.stringify(result)}
-`);
-  process.exit(exitCode);
-};
-var usage = () => emit(
+var usage = () => emitJsonLine(
   {
     kind: "infrastructure-failure",
     detail: "Usage: route-task-execution.cjs profiles <plan-id> | route-task-execution.cjs apply <plan-id> <assignment-json-file>"
@@ -3019,20 +2974,19 @@ var readTaskDocuments = (planDir) => {
   const seen = /* @__PURE__ */ new Map();
   const taskFiles = entries.filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => e.name).sort();
   for (const name of taskFiles) {
-    const entry = { name };
-    const file = path6.join(tasksDir, entry.name);
+    const file = path6.join(tasksDir, name);
     const content = fs5.readFileSync(file, "utf8");
     const id = extractPlanId(content, file);
     if (id === null) {
-      errors.push(`task file ${entry.name} has no integer id in its frontmatter.`);
+      errors.push(`task file ${name} has no integer id in its frontmatter.`);
       continue;
     }
     const duplicate = seen.get(id);
     if (duplicate !== void 0) {
-      errors.push(`task id ${id} appears in both ${duplicate} and ${entry.name}.`);
+      errors.push(`task id ${id} appears in both ${duplicate} and ${name}.`);
       continue;
     }
-    seen.set(id, entry.name);
+    seen.set(id, name);
     tasks.push({ id, file, content });
   }
   if (tasks.length === 0) errors.push("plan has no task files to route.");
@@ -3044,20 +2998,18 @@ var main = () => {
   if (mode !== "profiles" && mode !== "apply" || !planIdArg) usage();
   const resolved = resolvePlan(planIdArg);
   if (!resolved) {
-    emit({ kind: "infrastructure-failure", detail: `plan "${planIdArg}" did not resolve.` }, 2);
-    return;
+    emitJsonLine({ kind: "infrastructure-failure", detail: `plan "${planIdArg}" did not resolve.` }, 2);
   }
   const configResult = loadRoutingConfig(resolved.strikethrooRoot, SUPPORTED_HARNESSES);
   if (configResult.kind === "invalid") {
-    emit({ kind: "invalid-config", errors: configResult.errors }, 1);
+    emitJsonLine({ kind: "invalid-config", errors: configResult.errors }, 1);
   }
   if (configResult.kind !== "config") {
-    emit({ kind: configResult.kind }, 0);
-    return;
+    emitJsonLine({ kind: configResult.kind }, 0);
   }
   const config = configResult.config;
   if (mode === "profiles") {
-    emit(
+    emitJsonLine(
       {
         kind: "profiles",
         profiles: config.profiles.map((profile) => ({
@@ -3074,23 +3026,19 @@ var main = () => {
   if (!assignmentFile || extraArgs.length > 0) usage();
   const documents = readTaskDocuments(resolved.planDir);
   if (documents.kind === "invalid") {
-    emit({ kind: "invalid-tasks", errors: documents.errors }, 1);
-    return;
+    emitJsonLine({ kind: "invalid-tasks", errors: documents.errors }, 1);
   }
   let rawMap;
   try {
     rawMap = JSON.parse(fs5.readFileSync(assignmentFile, "utf8"));
   } catch (error) {
-    emit(
+    emitJsonLine(
       {
         kind: "invalid-assignments",
-        errors: [
-          `could not read assignment map: ${error instanceof Error ? error.message : String(error)}`
-        ]
+        errors: [`could not read assignment map: ${errorMessage(error)}`]
       },
       1
     );
-    return;
   }
   const assignmentResult = validateAssignments(
     rawMap,
@@ -3098,35 +3046,31 @@ var main = () => {
     config.profiles.map((profile) => profile.name)
   );
   if (assignmentResult.kind === "invalid") {
-    emit({ kind: "invalid-assignments", errors: assignmentResult.errors }, 1);
-    return;
+    emitJsonLine({ kind: "invalid-assignments", errors: assignmentResult.errors }, 1);
   }
   const staged = [];
   for (const task of documents.tasks) {
     const profile = assignmentResult.assignments.get(task.id);
     if (!isExecutionProfileName(profile)) {
-      emit({ kind: "routing-failure", detail: `no profile assigned for task ${task.id}.` }, 1);
-      return;
+      emitJsonLine({ kind: "routing-failure", detail: `no profile assigned for task ${task.id}.` }, 1);
     }
     let next;
     try {
       next = writeExecutionProfileFrontmatter(task.content, profile);
     } catch (error) {
-      emit(
+      emitJsonLine(
         {
           kind: "routing-failure",
-          detail: `task ${task.id} (${path6.basename(task.file)}): ${error instanceof Error ? error.message : String(error)}`
+          detail: `task ${task.id} (${path6.basename(task.file)}): ${errorMessage(error)}`
         },
         1
       );
-      return;
     }
     if (!next.includes(`execution_profile: ${JSON.stringify(profile)}`)) {
-      emit(
+      emitJsonLine(
         { kind: "routing-failure", detail: `task ${task.id} would not verify after routing.` },
         1
       );
-      return;
     }
     staged.push({ task, next, profile });
   }
@@ -3149,16 +3093,15 @@ var main = () => {
       } catch {
       }
     }
-    emit(
+    emitJsonLine(
       {
         kind: "infrastructure-failure",
-        detail: `routing aborted and rolled back: ${error instanceof Error ? error.message : String(error)}`
+        detail: `routing aborted and rolled back: ${errorMessage(error)}`
       },
       2
     );
-    return;
   }
-  emit(
+  emitJsonLine(
     {
       kind: "routed",
       tasks: staged.map(({ task, profile }) => ({
@@ -3173,10 +3116,10 @@ var main = () => {
 try {
   main();
 } catch (error) {
-  emit(
+  emitJsonLine(
     {
       kind: "infrastructure-failure",
-      detail: `execution routing failed: ${error instanceof Error ? error.message : String(error)}`
+      detail: `execution routing failed: ${errorMessage(error)}`
     },
     2
   );

@@ -51,6 +51,29 @@ var SUPPORTED_HARNESSES = [
 // src/skill-scripts/shared/dispatch-target-selector.ts
 var path = __toESM(require("path"));
 var import_child_process = require("child_process");
+
+// src/skill-scripts/shared/primitives.ts
+var errorMessage = (error) => error instanceof Error ? error.message : String(error);
+var isObjectRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isPlainRecord = (value) => {
+  if (!isObjectRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+function emitJsonLine(result, exitCode) {
+  process.stdout.write(`${JSON.stringify(result)}
+`);
+  process.exit(exitCode);
+}
+var assertCoversHarnesses = (registry, name) => {
+  const keys = Object.keys(registry).sort();
+  if (keys.join("\0") !== [...SUPPORTED_HARNESSES].sort().join("\0")) {
+    throw new Error(`${name} registry does not cover SUPPORTED_HARNESSES exactly.`);
+  }
+};
+var unknownKeys = (record, allowed) => Object.keys(record).filter((key) => !allowed.includes(key));
+
+// src/skill-scripts/shared/dispatch-target-selector.ts
 var executionTargetId = (target) => JSON.stringify([target.model, target.harness ?? null, target.reasoning_effort ?? null]);
 var runSelector = (scriptPath, input, timeoutMs) => {
   try {
@@ -136,11 +159,10 @@ var selectDispatchTarget = (config, profileName, avoidedIds, options) => {
   } catch {
     return nativeDefault("selector-failure", "Custom target selector returned invalid JSON.");
   }
-  if (typeof output !== "object" || output === null || Array.isArray(output) || Object.keys(output).length !== 1 || typeof output.target !== "string") {
+  if (!isObjectRecord(output) || Object.keys(output).length !== 1 || typeof output.target !== "string") {
     return nativeDefault("selector-failure", "Custom target selector returned an invalid result.");
   }
-  const selectedId = output.target;
-  const selected = candidates.find((candidate) => candidate.id === selectedId);
+  const selected = candidates.find((candidate) => candidate.id === output.target);
   if (!selected || avoidedIds.has(selected.id)) {
     return nativeDefault(
       "selector-failure",
@@ -149,10 +171,6 @@ var selectDispatchTarget = (config, profileName, avoidedIds, options) => {
   }
   return { kind: "selected", ...selected, source: "custom" };
 };
-
-// src/skill-scripts/shared/external-dispatch.ts
-var path3 = __toESM(require("path"));
-var import_child_process2 = require("child_process");
 
 // src/skill-scripts/shared/executable-resolution.ts
 var fs = __toESM(require("fs"));
@@ -179,6 +197,10 @@ var resolveExecutablePath = (executable, environment = {}) => {
   return null;
 };
 var executableResolves = (executable, environment) => resolveExecutablePath(executable, environment) !== null;
+
+// src/skill-scripts/shared/external-dispatch.ts
+var path3 = __toESM(require("path"));
+var import_child_process2 = require("child_process");
 
 // src/skill-scripts/shared/review-session-policy.ts
 var REVIEW_SESSION_POLICY_VERSION = 1;
@@ -258,11 +280,7 @@ var REVIEW_SESSION_POLICIES = Object.freeze({
     sessionEnvironment: ["OPENCODE_SESSION_ID"]
   }
 });
-var policyKeys = Object.keys(REVIEW_SESSION_POLICIES).sort();
-var harnessKeys = [...SUPPORTED_HARNESSES].sort();
-if (policyKeys.join("\0") !== harnessKeys.join("\0")) {
-  throw new Error("Review session policy registry does not cover SUPPORTED_HARNESSES exactly.");
-}
+assertCoversHarnesses(REVIEW_SESSION_POLICIES, "Review session policy");
 var REVIEW_SESSION_ENVIRONMENT = new Set(
   SUPPORTED_HARNESSES.flatMap((harness) => REVIEW_SESSION_POLICIES[harness].sessionEnvironment)
 );
@@ -332,7 +350,7 @@ var EXTERNAL_HARNESS_ADAPTERS = {
     "-"
   ]),
   cursor: adapter("cursor-agent", ["status"], ["--print"], (request) => modelArgv(request.model)),
-  // Gemini and Copilot require an empty prompt argument; content travels on stdin.
+  // Gemini and Copilot require an empty prompt argument.
   gemini: adapter(
     "gemini",
     ["auth", "status"],
@@ -346,37 +364,31 @@ var EXTERNAL_HARNESS_ADAPTERS = {
     "-"
   ])
 };
-var adapterKeys = Object.keys(EXTERNAL_HARNESS_ADAPTERS).sort();
-var harnessKeys2 = [...SUPPORTED_HARNESSES].sort();
-if (adapterKeys.join("\0") !== harnessKeys2.join("\0")) {
-  throw new Error("External harness adapter registry does not cover SUPPORTED_HARNESSES exactly.");
-}
-var taskCommandRequest = (request) => ({
+assertCoversHarnesses(EXTERNAL_HARNESS_ADAPTERS, "External harness adapter");
+var buildExternalCommand = (request) => EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand({
   cliArgs: request.cliArgs ?? [],
   model: request.model,
   reasoningEffort: request.reasoningEffort,
   workspace: request.workspace,
   prompt: taskPrompt(request)
 });
-var reviewCommandRequest = (request) => ({
-  cliArgs: request.cliArgs ?? [],
-  freshSessionArgv: REVIEW_SESSION_POLICIES[request.harness].freshSessionArgv,
-  workspace: request.workspace,
-  prompt: request.prompt
-});
-var buildExternalCommand = (request) => EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand(taskCommandRequest(request));
 var buildReviewCommand = (request) => {
   const cleanSession = validateReviewCliArgs(request.harness, request.cliArgs ?? []);
   if (!cleanSession.ok) throw new Error(cleanSession.detail);
   return {
-    ...EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand(reviewCommandRequest(request)),
+    ...EXTERNAL_HARNESS_ADAPTERS[request.harness].buildCommand({
+      cliArgs: request.cliArgs ?? [],
+      freshSessionArgv: REVIEW_SESSION_POLICIES[request.harness].freshSessionArgv,
+      workspace: request.workspace,
+      prompt: request.prompt
+    }),
     env: buildReviewEnvironment()
   };
 };
 var CAPTURED_STDOUT_LIMIT = 262144;
 var AUTHENTICATION_TIMEOUT_MS = 3e4;
-var runProcess = (executable, argv, cwd, stdin, outputMode = "ignore", timeoutMs, env) => new Promise((resolve4, reject) => {
-  let settled = false;
+var runProcess = (command, outputMode, timeoutMs) => new Promise((resolve4, reject) => {
+  const { executable, argv, cwd, stdin, env } = command;
   const child = (0, import_child_process2.spawn)(executable, argv, {
     cwd,
     shell: false,
@@ -387,42 +399,38 @@ var runProcess = (executable, argv, cwd, stdin, outputMode = "ignore", timeoutMs
       outputMode === "ignore" ? "ignore" : "inherit"
     ]
   });
-  const timer = timeoutMs === void 0 ? void 0 : setTimeout(() => {
-    if (settled) return;
-    settled = true;
-    child.kill("SIGKILL");
-    resolve4({ exitCode: 1, timedOut: true });
-  }, timeoutMs);
-  const settle = (outcome2) => {
+  let settled = false;
+  let timer;
+  const finish = (complete) => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
-    resolve4(outcome2);
+    complete();
   };
-  const fail = (error) => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(timer);
-    reject(error);
-  };
+  const fail = (error) => finish(() => reject(error));
+  if (timeoutMs !== void 0) {
+    timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(() => resolve4({ exitCode: 1, timedOut: true }));
+    }, timeoutMs);
+  }
   let captured = "";
   if (outputMode === "capture") {
     child.stdout.setEncoding("utf8");
     child.stdout.once("error", fail);
     child.stdout.on("data", (chunk) => {
       process.stderr.write(chunk);
-      captured += chunk;
-      if (captured.length > CAPTURED_STDOUT_LIMIT) {
-        captured = captured.slice(captured.length - CAPTURED_STDOUT_LIMIT);
-      }
+      captured = (captured + chunk).slice(-CAPTURED_STDOUT_LIMIT);
     });
   }
   child.once("error", fail);
   child.once("close", (code) => {
-    settle({
-      exitCode: code ?? 1,
-      ...outputMode === "capture" ? { stdout: captured } : {}
-    });
+    finish(
+      () => resolve4({
+        exitCode: code ?? 1,
+        ...outputMode === "capture" ? { stdout: captured } : {}
+      })
+    );
   });
   if (stdin !== void 0) {
     child.stdin.once("error", fail);
@@ -437,13 +445,14 @@ var authenticateHarness = async (commandSpec, adapter2, timeoutMs = AUTHENTICATI
   const executable = commandSpec.executable;
   try {
     const result = await runProcess(
-      executable,
-      adapter2.authenticationArgv(),
-      commandSpec.cwd,
-      void 0,
+      {
+        executable,
+        argv: adapter2.authenticationArgv(),
+        cwd: commandSpec.cwd,
+        env: commandSpec.env
+      },
       "ignore",
-      timeoutMs,
-      commandSpec.env
+      timeoutMs
     );
     if (result.timedOut === true) {
       return {
@@ -466,27 +475,11 @@ var authenticateHarness = async (commandSpec, adapter2, timeoutMs = AUTHENTICATI
 var dependencies = {
   executableExists: executableResolves,
   authenticate: authenticateHarness,
-  launch: (commandSpec, options) => runProcess(
-    commandSpec.executable,
-    commandSpec.argv,
-    commandSpec.cwd,
-    commandSpec.stdin,
-    options?.captureStdout === true ? "capture" : "inherit",
-    void 0,
-    commandSpec.env
-  )
+  launch: (commandSpec, options) => runProcess(commandSpec, options?.captureStdout === true ? "capture" : "inherit")
 };
-var errorMessage = (error) => error instanceof Error ? error.message : String(error);
 var dispatch = async (harness, reasoningEffort, buildCommand, overrides, label, captureStdout = false) => {
   const active = { ...dependencies, ...overrides };
   const adapter2 = EXTERNAL_HARNESS_ADAPTERS[harness];
-  if (!adapter2) {
-    return {
-      kind: "fallback",
-      reason: "adapter-unavailable",
-      detail: `No adapter is registered for ${harness}.`
-    };
-  }
   if (reasoningEffort !== void 0 && (harness === "cursor" || harness === "gemini" || harness === "copilot")) {
     return {
       kind: "fallback",
@@ -532,7 +525,7 @@ var dispatchExternalTask = async (request, overrides = {}) => dispatch(
 
 // src/skill-scripts/shared/harness-availability.ts
 var import_crypto3 = require("crypto");
-var import_child_process3 = require("child_process");
+var import_child_process4 = require("child_process");
 var fs4 = __toESM(require("fs"));
 var os = __toESM(require("os"));
 var path7 = __toESM(require("path"));
@@ -3008,11 +3001,6 @@ var CHOMPING_KEEP = CHOMPING_MODE.KEEP;
 var MAX_FRONTMATTER_BYTES = 64 * 1024;
 var OPENING_FENCE = /^---([^\r\n]*)\r?\n/;
 var CLOSING_FENCE = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m;
-var isPlainObject2 = (value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-};
 var hasYamlContent = (block) => block.split(/\r?\n/).some((line) => {
   const trimmed = line.trim();
   return trimmed !== "" && !trimmed.startsWith("#");
@@ -3059,7 +3047,7 @@ var readYamlFrontmatter = (markdown) => {
       reason: `Frontmatter is not valid YAML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`
     };
   }
-  if (!isPlainObject2(parsed)) {
+  if (!isPlainRecord(parsed)) {
     return { kind: "invalid", reason: "Frontmatter must be a YAML mapping." };
   }
   return { kind: "data", data: parsed };
@@ -3071,25 +3059,14 @@ var parseWorkspaceConfiguration = (contents) => {
   try {
     return { kind: "document", document: hasYamlContent(contents) ? load(contents) : {} };
   } catch (error) {
-    return {
-      kind: "invalid",
-      detail: `config.yaml is not valid YAML: ${error instanceof Error ? error.message : String(error)}`
-    };
+    return { kind: "invalid", detail: `config.yaml is not valid YAML: ${errorMessage(error)}` };
   }
 };
 
 // src/skill-scripts/shared/harness-configuration.ts
 var HARNESS_CONFIGURATION_SECTION = "harnesses";
 var HARNESS_CONFIGURATION_NORMALIZATION_VERSION = 1;
-var isPlainObject3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var hashHarnessCliArgs = (harness, cliArgs, normalizationVersion = HARNESS_CONFIGURATION_NORMALIZATION_VERSION) => (0, import_crypto.createHash)("sha256").update(
-  JSON.stringify({
-    schema: normalizationVersion,
-    harness,
-    cliArgs
-  }),
-  "utf8"
-).digest("hex");
+var hashHarnessCliArgs = (harness, cliArgs, normalizationVersion = HARNESS_CONFIGURATION_NORMALIZATION_VERSION) => (0, import_crypto.createHash)("sha256").update(JSON.stringify({ schema: normalizationVersion, harness, cliArgs }), "utf8").digest("hex");
 var normalizeInvocation = (harness, cliArgs) => {
   const immutableArgs = Object.freeze([...cliArgs]);
   return Object.freeze({
@@ -3104,12 +3081,12 @@ var emptyConfiguration = () => Object.freeze(
 );
 var validateHarnessEntry = (harness, raw, errors) => {
   const entryPath = `config.yaml ${HARNESS_CONFIGURATION_SECTION}.${harness}`;
-  if (!isPlainObject3(raw)) {
+  if (!isObjectRecord(raw)) {
     errors.push(`${entryPath} must be a mapping.`);
     return null;
   }
-  for (const key of Object.keys(raw)) {
-    if (key !== "cli_args") errors.push(`${entryPath}.${key} is not supported.`);
+  for (const key of unknownKeys(raw, ["cli_args"])) {
+    errors.push(`${entryPath}.${key} is not supported.`);
   }
   if (!("cli_args" in raw)) return normalizeInvocation(harness, []);
   if (!Array.isArray(raw.cli_args)) {
@@ -3140,12 +3117,7 @@ var loadHarnessConfiguration = (strikethrooRoot) => {
     if (error.code === "ENOENT") {
       return { kind: "config", config: emptyConfiguration() };
     }
-    return {
-      kind: "invalid",
-      errors: [
-        `config.yaml could not be read: ${error instanceof Error ? error.message : String(error)}`
-      ]
-    };
+    return { kind: "invalid", errors: [`config.yaml could not be read: ${errorMessage(error)}`] };
   }
   const parsed = parseWorkspaceConfiguration(contents);
   if (parsed.kind === "invalid") return { kind: "invalid", errors: [parsed.detail] };
@@ -3153,14 +3125,14 @@ var loadHarnessConfiguration = (strikethrooRoot) => {
   if (document === null || document === void 0) {
     return { kind: "config", config: emptyConfiguration() };
   }
-  if (!isPlainObject3(document)) {
+  if (!isObjectRecord(document)) {
     return { kind: "invalid", errors: ["config.yaml must be a YAML mapping."] };
   }
   const section = document[HARNESS_CONFIGURATION_SECTION];
   if (section === null || section === void 0) {
     return { kind: "config", config: emptyConfiguration() };
   }
-  if (!isPlainObject3(section)) {
+  if (!isObjectRecord(section)) {
     return {
       kind: "invalid",
       errors: [`config.yaml ${HARNESS_CONFIGURATION_SECTION} must be a YAML mapping.`]
@@ -3187,6 +3159,7 @@ var loadHarnessConfiguration = (strikethrooRoot) => {
 };
 
 // src/skill-scripts/shared/model-aliases.ts
+var import_child_process3 = require("child_process");
 var import_crypto2 = require("crypto");
 var fs3 = __toESM(require("fs"));
 var path6 = __toESM(require("path"));
@@ -3196,16 +3169,25 @@ var MODEL_MAP_SOURCES = /* @__PURE__ */ new Set([
   "none"
 ]);
 var NATIVE_ALIAS_HARNESSES = /* @__PURE__ */ new Set(["claude"]);
-var MODEL_LIST_COMMANDS = {
-  codex: "codex debug models",
-  cursor: "cursor-agent --list-models"
-};
 var MODEL_MAP_FILE = "strikethroo-models.json";
-var MODEL_MAP_VERSION = 4;
+var MODEL_MAP_VERSION = 5;
 var MAX_MODEL_MAP_BYTES = 256 * 1024;
 var MAX_LISTED_MODELS = 2e3;
+var DIRECT_MODEL_LIST_TIMEOUT_MS = 1e4;
+var DIRECT_MODEL_LIST_MAX_BYTES = 16 * 1024 * 1024;
 var MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+=,[\]-]{0,199}$/;
+var ESC = String.fromCharCode(27);
+var BEL = String.fromCharCode(7);
+var ANSI_ESCAPE_PATTERN = new RegExp(
+  `${ESC}(?:\\[[0-9;?]*[ -/]*[@-~]|\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\))`,
+  "g"
+);
+var CURSOR_MODEL_LINE_PATTERN = /^\s*(\S+)\s+-\s+\S/;
+var NUMERIC_VERSION_TOKEN = /^\d+(?:\.\d+)*$/;
+var FOUR_DIGIT_YEAR_TOKEN = /^\d{4,}$/;
+var isVersionToken = (token) => NUMERIC_VERSION_TOKEN.test(token) && !FOUR_DIGIT_YEAR_TOKEN.test(token);
 var modelRequestKey = (request) => JSON.stringify([request.model, request.reasoningEffort ?? null]);
+var targetModelRequest = (target) => target.reasoning_effort === void 0 ? { model: target.model } : { model: target.model, reasoningEffort: target.reasoning_effort };
 var mergeModelRequests = (...groups) => {
   const requests = /* @__PURE__ */ new Map();
   for (const request of groups.flat()) requests.set(modelRequestKey(request), request);
@@ -3215,16 +3197,14 @@ var collectModelRequests = (config, harness) => {
   if (NATIVE_ALIAS_HARNESSES.has(harness)) return [];
   return mergeModelRequests(
     config.profiles.flatMap(
-      (profile) => profile.targets.filter((target) => target.harness === harness).map(
-        (target) => target.reasoning_effort === void 0 ? { model: target.model } : { model: target.model, reasoningEffort: target.reasoning_effort }
-      )
+      (profile) => profile.targets.filter((target) => target.harness === harness).map(targetModelRequest)
     )
   );
 };
 var modelRequestsHash = (requests) => (0, import_crypto2.createHash)("sha256").update(JSON.stringify({ version: MODEL_MAP_VERSION, requests: requests.map(modelRequestKey) })).digest("hex");
 var modelMappingPrompt = (harness, requests) => [
   "",
-  MODEL_LIST_COMMANDS[harness] === void 0 ? "Then run the command your harness provides to list the models you can use, such as its model-list subcommand or flag. Do not guess the list." : `Then run \`${MODEL_LIST_COMMANDS[harness]}\` to list the models you can use. If that command fails, find the model-list command your harness provides. Do not guess the list.`,
+  DIRECT_MODEL_LISTERS[harness] === void 0 ? "Then run the command your harness provides to list the models you can use, such as its model-list subcommand or flag. Do not guess the list." : `Then run \`${DIRECT_MODEL_LISTERS[harness].command}\` to list the models you can use. If that command fails, find the model-list command your harness provides. Do not guess the list.`,
   `Create ${MODEL_MAP_FILE} in the current workspace with JSON of this exact shape:`,
   '{"listCommand": "<the command you ran>", "models": ["<every model id it printed>"], "aliases": {"<request number>": "<one id from models>"}}',
   'Map each request below to exactly one id from "models". A request names an exact id or a model family. For a family, choose the newest version in that family. When the ids encode a reasoning effort, choose the id with the requested effort, or with the effort the name ends with, such as "-xhigh". Leave out a request you cannot map.',
@@ -3236,8 +3216,177 @@ var modelMappingPrompt = (harness, requests) => [
   ""
 ].join("\n");
 var isModelId = (value) => typeof value === "string" && MODEL_ID_PATTERN.test(value);
-var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var extractModelId = (entry) => {
+  if (typeof entry === "string") return entry;
+  if (isObjectRecord(entry)) return entry.slug ?? entry.id;
+  return void 0;
+};
 var NO_ANSWER = { source: "none", resolved: {} };
+var parseCodexModelsOutput = (stdout) => {
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const rawModels = Array.isArray(parsed) ? parsed : isObjectRecord(parsed) && Array.isArray(parsed.models) ? parsed.models : null;
+  if (!rawModels) return null;
+  const entries = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of rawModels.slice(0, MAX_LISTED_MODELS)) {
+    const id = extractModelId(item);
+    if (!isModelId(id) || seen.has(id)) continue;
+    seen.add(id);
+    const visible = isObjectRecord(item) ? item.visibility !== "hide" : true;
+    const priority = isObjectRecord(item) && typeof item.priority === "number" && Number.isFinite(item.priority) ? item.priority : void 0;
+    entries.push(priority === void 0 ? { id, visible } : { id, visible, priority });
+  }
+  return entries.length > 0 ? entries : null;
+};
+var parseCursorModelsOutput = (stdout) => {
+  const clean = stdout.replace(ANSI_ESCAPE_PATTERN, "");
+  const entries = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const line of clean.split(/\r?\n/)) {
+    const match = CURSOR_MODEL_LINE_PATTERN.exec(line);
+    if (!match) continue;
+    const id = match[1];
+    if (!isModelId(id) || seen.has(id)) continue;
+    seen.add(id);
+    entries.push({ id, visible: true });
+    if (entries.length >= MAX_LISTED_MODELS) break;
+  }
+  return entries.length > 0 ? entries : null;
+};
+var DIRECT_MODEL_LISTERS = {
+  codex: {
+    command: "codex debug models",
+    argv: ["debug", "models"],
+    parse: parseCodexModelsOutput
+  },
+  cursor: {
+    command: "cursor-agent --list-models",
+    argv: ["--list-models"],
+    parse: parseCursorModelsOutput
+  }
+};
+var hasDirectModelLister = (harness) => !NATIVE_ALIAS_HARNESSES.has(harness) && DIRECT_MODEL_LISTERS[harness] !== void 0;
+var listHarnessModels = (harness, executable, options = {}) => {
+  if (NATIVE_ALIAS_HARNESSES.has(harness)) return Promise.resolve(null);
+  const spec = DIRECT_MODEL_LISTERS[harness];
+  if (!spec) return Promise.resolve(null);
+  const timeoutMs = options.timeoutMs ?? DIRECT_MODEL_LIST_TIMEOUT_MS;
+  return new Promise((resolve4) => {
+    let settled = false;
+    let totalBytes = 0;
+    const chunks = [];
+    const child = (0, import_child_process3.spawn)(executable, [...spec.argv], {
+      ...options.cwd ? { cwd: options.cwd } : {},
+      shell: false,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve4(result);
+    };
+    const abort = () => {
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      finish(null);
+    };
+    const timer = setTimeout(abort, timeoutMs);
+    child.stdout?.on("data", (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > DIRECT_MODEL_LIST_MAX_BYTES) {
+        abort();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    child.once("error", () => finish(null));
+    child.once("close", (code) => {
+      finish(code === 0 ? spec.parse(Buffer.concat(chunks).toString("utf8")) : null);
+    });
+  });
+};
+var parseModelFamily = (id) => {
+  const slash = id.lastIndexOf("/");
+  const prefix = slash === -1 ? "" : id.slice(0, slash + 1);
+  const rest = slash === -1 ? id : id.slice(slash + 1);
+  const bracketIndex = rest.indexOf("[");
+  const base = bracketIndex === -1 ? rest : rest.slice(0, bracketIndex);
+  const bracket = bracketIndex === -1 ? "" : rest.slice(bracketIndex);
+  const tokens = base.split("-");
+  const versionStart = tokens.findIndex((token, index) => index >= 1 && isVersionToken(token));
+  if (versionStart === -1) {
+    return { family: id.toLowerCase(), version: null };
+  }
+  const version = [];
+  let versionEnd = versionStart;
+  while (versionEnd < tokens.length && isVersionToken(tokens[versionEnd])) {
+    for (const part of tokens[versionEnd].split(".")) {
+      version.push(Number.parseInt(part, 10));
+    }
+    versionEnd += 1;
+  }
+  const familyTokens = [...tokens.slice(0, versionStart), ...tokens.slice(versionEnd)];
+  return {
+    family: `${prefix}${familyTokens.join("-")}${bracket}`.toLowerCase(),
+    version
+  };
+};
+var compareVersions = (a, b) => {
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+};
+var matchModelFromList = (entries, request) => {
+  const exact = entries.find((entry) => entry.id === request.model);
+  if (exact) return exact.id;
+  const lowerModel = request.model.toLowerCase();
+  const caseInsensitiveExact = entries.find((entry) => entry.visible && entry.id.toLowerCase() === lowerModel) ?? entries.find((entry) => entry.id.toLowerCase() === lowerModel);
+  if (caseInsensitiveExact) return caseInsensitiveExact.id;
+  if (parseModelFamily(request.model).version !== null) return void 0;
+  const indexed = entries.map((entry, order) => ({
+    entry,
+    order,
+    parsed: parseModelFamily(entry.id)
+  }));
+  const pickBestForFamily = (targetFamily) => {
+    const matches = indexed.filter(
+      (item) => item.parsed.version !== null && item.parsed.family === targetFamily
+    );
+    if (matches.length === 0) return void 0;
+    const pool = matches.some((item) => item.entry.visible) ? matches.filter((item) => item.entry.visible) : matches;
+    pool.sort((a, b) => {
+      const versionDiff = compareVersions(b.parsed.version, a.parsed.version);
+      if (versionDiff !== 0) return versionDiff;
+      const priorityA = a.entry.priority ?? Number.POSITIVE_INFINITY;
+      const priorityB = b.entry.priority ?? Number.POSITIVE_INFINITY;
+      if (priorityA !== priorityB) return priorityA - priorityB;
+      return a.order - b.order;
+    });
+    return pool[0].entry.id;
+  };
+  if (request.reasoningEffort !== void 0) {
+    const withEffort = pickBestForFamily(`${lowerModel}-${request.reasoningEffort.toLowerCase()}`);
+    if (withEffort !== void 0) return withEffort;
+  }
+  return pickBestForFamily(lowerModel);
+};
+var resolveModelsFromList = (entries, requests) => {
+  const resolved = {};
+  for (const request of requests) {
+    const matched = matchModelFromList(entries, request);
+    if (matched !== void 0) resolved[modelRequestKey(request)] = matched;
+  }
+  return { source: "list", resolved };
+};
 var parseModelMapping = (content, requests) => {
   let parsed;
   try {
@@ -3245,14 +3394,17 @@ var parseModelMapping = (content, requests) => {
   } catch {
     return NO_ANSWER;
   }
-  if (!isRecord(parsed)) return NO_ANSWER;
+  if (!isObjectRecord(parsed)) return NO_ANSWER;
   const models = Array.isArray(parsed.models) ? parsed.models : [];
-  const listed = new Set(models.slice(0, MAX_LISTED_MODELS).filter(isModelId));
-  const aliases = isRecord(parsed.aliases) ? parsed.aliases : {};
+  const listed = new Set(models.slice(0, MAX_LISTED_MODELS).map(extractModelId).filter(isModelId));
+  const aliases = isObjectRecord(parsed.aliases) ? parsed.aliases : {};
   const fromList = listed.size > 0;
   const resolved = {};
   requests.forEach((request, index) => {
-    const candidate = listed.has(request.model) ? request.model : aliases[String(index + 1)];
+    const indexedAlias = aliases[String(index + 1)];
+    const unique = requests.filter((other) => other.model === request.model).length === 1;
+    const namedAlias = indexedAlias === void 0 && unique ? aliases[request.model] : void 0;
+    const candidate = listed.has(request.model) ? request.model : indexedAlias ?? namedAlias;
     if (isModelId(candidate) && (!fromList || listed.has(candidate))) {
       resolved[modelRequestKey(request)] = candidate;
     }
@@ -3269,7 +3421,7 @@ var readModelMapping = (workspace, requests) => {
     return NO_ANSWER;
   }
 };
-var isModelMap = (value) => isRecord(value) && MODEL_MAP_SOURCES.has(value.source) && isRecord(value.resolved) && Object.values(value.resolved).every(isModelId);
+var isModelMap = (value) => isObjectRecord(value) && MODEL_MAP_SOURCES.has(value.source) && isObjectRecord(value.resolved) && Object.values(value.resolved).every(isModelId);
 var resolveModel = (harness, map, request) => {
   if (NATIVE_ALIAS_HARNESSES.has(harness) || map === void 0) {
     return { kind: "pass-through", model: request.model };
@@ -3304,35 +3456,15 @@ var parseSetting = (value) => {
 };
 var optionAt = (syntax, cliArgs, index) => {
   const element = cliArgs[index];
-  const next = cliArgs[index + 1];
-  if (syntax.flags.includes(element) && next !== void 0) {
-    return { start: index, span: 2, model: next, render: (model) => [element, model] };
-  }
-  if (syntax.configFlags.includes(element) && next !== void 0) {
-    const setting2 = parseSetting(next);
-    if (setting2) {
-      return {
-        start: index,
-        span: 2,
-        model: setting2.model,
-        render: (model) => [element, setting2.render(model)]
-      };
-    }
-  }
-  const equals = element.indexOf("=");
-  if (!element.startsWith("--") || equals === -1) return void 0;
-  const flag = element.slice(0, equals);
-  const value = element.slice(equals + 1);
+  const equals = element.startsWith("--") ? element.indexOf("=") : -1;
+  const [flag, value, span] = equals === -1 ? [element, cliArgs[index + 1], 2] : [element.slice(0, equals), element.slice(equals + 1), 1];
+  if (value === void 0) return void 0;
+  const elements = (rendered) => span === 2 ? [flag, rendered] : [`${flag}=${rendered}`];
   if (syntax.flags.includes(flag)) {
-    return { start: index, span: 1, model: value, render: (model) => [`${flag}=${model}`] };
+    return { start: index, span, model: value, render: (model) => elements(model) };
   }
   const setting = syntax.configFlags.includes(flag) ? parseSetting(value) : void 0;
-  return setting ? {
-    start: index,
-    span: 1,
-    model: setting.model,
-    render: (model) => [`${flag}=${setting.render(model)}`]
-  } : void 0;
+  return setting ? { start: index, span, model: setting.model, render: (model) => elements(setting.render(model)) } : void 0;
 };
 var findModelOptions = (harness, cliArgs) => {
   const syntax = MODEL_OPTION_SYNTAX[harness];
@@ -3384,25 +3516,13 @@ var resolveCliArgs = (harness, cliArgs, map) => {
 };
 
 // src/skill-scripts/shared/harness-availability.ts
-var AVAILABILITY_REGISTRY_VERSION = 7;
+var AVAILABILITY_REGISTRY_VERSION = 8;
 var AVAILABLE_TTL_MS = 30 * 60 * 1e3;
 var UNAVAILABLE_TTL_MS = 5 * 60 * 1e3;
 var PROBE_TIMEOUT_MS = 2e4;
 var MODEL_MAPPING_PROBE_TIMEOUT_MS = 9e4;
 var AVAILABILITY_CACHE_RELATIVE_PATH = path7.join("runtime", "harness-availability.json");
 var CACHE_VERSION = 2;
-var availabilityDefinition = (harness) => {
-  const adapter2 = EXTERNAL_HARNESS_ADAPTERS[harness];
-  return {
-    executable: adapter2.executable,
-    buildCommand: (cwd, cliArgs, prompt) => adapter2.buildCommand({ cliArgs, workspace: cwd, prompt })
-  };
-};
-var HARNESS_AVAILABILITY_REGISTRY = Object.freeze(
-  Object.fromEntries(
-    SUPPORTED_HARNESSES.map((harness) => [harness, availabilityDefinition(harness)])
-  )
-);
 var runProbe = (command, timeoutMs) => new Promise((resolve4) => {
   let stdout = "";
   let stderr = "";
@@ -3413,7 +3533,7 @@ var runProbe = (command, timeoutMs) => new Promise((resolve4) => {
     settled = true;
     resolve4(result);
   };
-  const child = (0, import_child_process3.spawn)(command.executable, command.argv, {
+  const child = (0, import_child_process4.spawn)(command.executable, command.argv, {
     cwd: command.cwd,
     shell: false,
     ...command.env ? { env: command.env } : {},
@@ -3456,22 +3576,18 @@ var probeFailureReason = (probe, timeoutMs) => {
 var defaultDependencies = {
   now: Date.now,
   resolveExecutable: resolveExecutablePath,
-  runProbe
+  runProbe,
+  listModels: (harness, executable, cwd) => listHarnessModels(harness, executable, { cwd })
 };
 var isHarness = (value) => typeof value === "string" && SUPPORTED_HARNESSES.includes(value);
-var isCacheEntry = (value) => {
-  if (!value || typeof value !== "object") return false;
-  const entry = value;
-  return typeof entry.key === "string" && isHarness(entry.harness) && typeof entry.available === "boolean" && typeof entry.observedAt === "number" && Number.isFinite(entry.observedAt) && typeof entry.expiresAt === "number" && Number.isFinite(entry.expiresAt) && typeof entry.reason === "string" && (entry.models === void 0 || isModelMap(entry.models));
-};
+var isCacheEntry = (entry) => isObjectRecord(entry) && typeof entry.key === "string" && isHarness(entry.harness) && typeof entry.available === "boolean" && typeof entry.observedAt === "number" && Number.isFinite(entry.observedAt) && typeof entry.expiresAt === "number" && Number.isFinite(entry.expiresAt) && typeof entry.reason === "string" && (entry.models === void 0 || isModelMap(entry.models));
 var emptyCache = () => ({ version: CACHE_VERSION, entries: [] });
 var readCache = (cachePath) => {
   try {
     const parsed = JSON.parse(fs4.readFileSync(cachePath, "utf8"));
-    if (!parsed || typeof parsed !== "object") return emptyCache();
-    const record = parsed;
-    if (record.version !== CACHE_VERSION || !Array.isArray(record.entries)) return emptyCache();
-    return { version: CACHE_VERSION, entries: record.entries.filter(isCacheEntry) };
+    if (!isObjectRecord(parsed) || parsed.version !== CACHE_VERSION) return emptyCache();
+    if (!Array.isArray(parsed.entries)) return emptyCache();
+    return { version: CACHE_VERSION, entries: parsed.entries.filter(isCacheEntry) };
   } catch {
     return emptyCache();
   }
@@ -3508,20 +3624,17 @@ var cacheKey = (harness, executableIdentity, invocation, purpose, modelRequests)
     ...modelRequests.length > 0 ? { modelRequests: modelRequestsHash(modelRequests) } : {}
   })
 ).digest("hex");
-var readinessEvidence = () => {
-  const nonce = (0, import_crypto3.randomUUID)();
-  return {
-    file: "strikethroo-readiness.txt",
-    content: `strikethroo-readiness:${nonce}
+var readinessEvidence = () => ({
+  file: "strikethroo-readiness.txt",
+  content: `strikethroo-readiness:${(0, import_crypto3.randomUUID)()}
 `
-  };
-};
+});
 var readinessPrompt = (evidence) => `Run a shell command that creates ${evidence.file} in the current workspace with the exact UTF-8 content ${JSON.stringify(evidence.content)}. Do not use a file editing tool.
 STRIKETHROO_READINESS=${JSON.stringify(evidence)}
 `;
 var initializeProbeWorkspace = () => {
   const workspace = fs4.mkdtempSync(path7.join(os.tmpdir(), "strikethroo-harness-probe-"));
-  const initialized = (0, import_child_process3.spawnSync)("git", ["init", "--quiet"], {
+  const initialized = (0, import_child_process4.spawnSync)("git", ["init", "--quiet"], {
     cwd: workspace,
     shell: false,
     stdio: "ignore",
@@ -3547,11 +3660,6 @@ var outcome = (harness, available, now, reason) => ({
   reason,
   source: "probe"
 });
-var invocationFor = (request, harness) => {
-  if (request.invocation) return request.invocation;
-  const loaded = loadHarnessConfiguration(request.strikethrooRoot);
-  return loaded.kind === "config" ? loaded.config[harness] : void 0;
-};
 var checkHarnessAvailability = async (request, overrides = {}) => {
   const active = { ...defaultDependencies, ...overrides };
   const now = active.now();
@@ -3574,20 +3682,19 @@ var checkHarnessAvailability = async (request, overrides = {}) => {
     ) : bypass(request.currentHarness);
   }
   if (purpose === "task" && harness === request.currentHarness) return bypass(harness);
-  const invocation = invocationFor(request, harness);
-  if (!invocation) return outcome(harness, false, now, "Harness configuration is invalid.");
+  const { invocation } = request;
   if (purpose === "review") {
     const cleanSession = validateReviewCliArgs(harness, invocation.cliArgs);
     if (!cleanSession.ok) return outcome(harness, false, now, cleanSession.detail);
   }
-  const definition = HARNESS_AVAILABILITY_REGISTRY[harness];
-  const executableIdentity = active.resolveExecutable(definition.executable);
+  const adapter2 = EXTERNAL_HARNESS_ADAPTERS[harness];
+  const executableIdentity = active.resolveExecutable(adapter2.executable);
   if (!executableIdentity)
     return outcome(
       harness,
       false,
       now,
-      `Harness executable '${definition.executable}' was not found on PATH.`
+      `Harness executable '${adapter2.executable}' was not found on PATH.`
     );
   const modelRequests = mergeModelRequests(
     purpose === "task" ? [...request.modelRequests ?? []] : [],
@@ -3622,16 +3729,22 @@ var checkHarnessAvailability = async (request, overrides = {}) => {
     );
   }
   try {
+    const listedModels = modelRequests.length > 0 ? await active.listModels(harness, executableIdentity, request.workspace) : null;
+    const directMap = listedModels && listedModels.length > 0 ? resolveModelsFromList(listedModels, modelRequests) : void 0;
+    const resolvedArgs = directMap ? resolveCliArgs(harness, invocation.cliArgs, directMap) : void 0;
+    const probeCliArgs = resolvedArgs?.kind === "resolved" ? resolvedArgs.cliArgs : invocation.cliArgs;
+    const needsProbeMapping = modelRequests.length > 0 && directMap === void 0;
     const evidence = readinessEvidence();
-    const prompt = readinessPrompt(evidence) + (modelRequests.length > 0 ? modelMappingPrompt(harness, modelRequests) : "");
-    const timeoutMs = modelRequests.length > 0 ? MODEL_MAPPING_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
+    const prompt = readinessPrompt(evidence) + (needsProbeMapping ? modelMappingPrompt(harness, modelRequests) : "");
+    const timeoutMs = needsProbeMapping ? MODEL_MAPPING_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
     const runWith = (cliArgs) => {
-      const command = purpose === "review" ? buildReviewCommand({ harness, cliArgs, workspace: probeWorkspace, prompt }) : definition.buildCommand(probeWorkspace, cliArgs, prompt);
+      const command = purpose === "review" ? buildReviewCommand({ harness, cliArgs, workspace: probeWorkspace, prompt }) : adapter2.buildCommand({ cliArgs, workspace: probeWorkspace, prompt });
       return active.runProbe({ ...command, executable: executableIdentity }, timeoutMs);
     };
-    let probe = await runWith(invocation.cliArgs);
-    const withoutModels = withoutModelOptions(harness, invocation.cliArgs);
-    if (probe.exitCode !== 0 && !probe.timedOut && !probe.error && withoutModels.length !== invocation.cliArgs.length) {
+    let probe = await runWith(probeCliArgs);
+    const withoutModels = withoutModelOptions(harness, probeCliArgs);
+    const reviewArgsVerified = purpose === "review" && resolvedArgs?.kind === "resolved";
+    if (probe.exitCode !== 0 && !probe.timedOut && !probe.error && !reviewArgsVerified && withoutModels.length !== probeCliArgs.length) {
       fs4.rmSync(path7.join(probeWorkspace, MODEL_MAP_FILE), { force: true });
       probe = await runWith(withoutModels);
     }
@@ -3643,7 +3756,7 @@ var checkHarnessAvailability = async (request, overrides = {}) => {
       available ? "Harness readiness verified." : probeFailureReason(probe, timeoutMs)
     );
     if (!available || modelRequests.length === 0) return complete(result);
-    const models = readModelMapping(probeWorkspace, modelRequests);
+    const models = directMap ?? readModelMapping(probeWorkspace, modelRequests);
     return complete({
       ...result,
       models,
@@ -3658,75 +3771,54 @@ var checkHarnessAvailability = async (request, overrides = {}) => {
 var path8 = __toESM(require("path"));
 var fs5 = __toESM(require("fs"));
 var EXECUTION_ROUTING_SECTION = "execution_routing";
-var isPlainObject4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var isNonEmptyString = (value) => typeof value === "string" && value.trim().length > 0;
 var isExecutionProfileName = isNonEmptyString;
+var rejectInto = (errors) => (message) => {
+  errors.push(message);
+  return null;
+};
 var validateTarget = (profileName, index, raw, supportedHarnesses, errors) => {
+  const reject = rejectInto(errors);
   const label = `profile "${profileName}" models[${index}]`;
-  if (!isPlainObject4(raw)) {
-    errors.push(`${label} must be a mapping with an exact "model" string.`);
-    return null;
-  }
-  for (const key of Object.keys(raw)) {
-    if (key !== "model" && key !== "harness" && key !== "reasoning_effort") {
-      errors.push(`${label} has unknown key "${key}".`);
-      return null;
-    }
-  }
-  if (!isNonEmptyString(raw.model)) {
-    errors.push(`${label} requires a non-empty exact "model" string.`);
-    return null;
-  }
+  if (!isObjectRecord(raw))
+    return reject(`${label} must be a mapping with an exact "model" string.`);
+  const unknownTargetKey = unknownKeys(raw, ["model", "harness", "reasoning_effort"])[0];
+  if (unknownTargetKey !== void 0)
+    return reject(`${label} has unknown key "${unknownTargetKey}".`);
+  if (!isNonEmptyString(raw.model))
+    return reject(`${label} requires a non-empty exact "model" string.`);
   const target = { model: raw.model };
   if ("harness" in raw) {
-    if (!isNonEmptyString(raw.harness)) {
-      errors.push(`${label} "harness" must be a non-empty string when provided.`);
-      return null;
-    }
-    if (!supportedHarnesses.includes(raw.harness)) {
-      errors.push(`${label} harness "${raw.harness}" is not a supported harness.`);
-      return null;
-    }
+    if (!isNonEmptyString(raw.harness))
+      return reject(`${label} "harness" must be a non-empty string when provided.`);
+    if (!supportedHarnesses.includes(raw.harness))
+      return reject(`${label} harness "${raw.harness}" is not a supported harness.`);
     target.harness = raw.harness;
   }
   if ("reasoning_effort" in raw) {
-    if (!isNonEmptyString(raw.reasoning_effort)) {
-      errors.push(`${label} "reasoning_effort" must be a non-empty string when provided.`);
-      return null;
-    }
+    if (!isNonEmptyString(raw.reasoning_effort))
+      return reject(`${label} "reasoning_effort" must be a non-empty string when provided.`);
     target.reasoning_effort = raw.reasoning_effort;
   }
   return target;
 };
 var validateProfile = (name, raw, supportedHarnesses, errors) => {
-  if (!isExecutionProfileName(name)) {
-    errors.push("execution profile names must be non-empty strings.");
-    return null;
-  }
-  if (!isPlainObject4(raw)) {
-    errors.push(`profile "${name}" must be a mapping with "description" and "models".`);
-    return null;
-  }
-  if ("resolver" in raw) {
-    errors.push(
+  const reject = rejectInto(errors);
+  if (!isExecutionProfileName(name))
+    return reject("execution profile names must be non-empty strings.");
+  if (!isObjectRecord(raw))
+    return reject(`profile "${name}" must be a mapping with "description" and "models".`);
+  if ("resolver" in raw)
+    return reject(
       `profile "${name}" configures a per-profile resolver; only the single top-level "resolver" is supported.`
     );
-    return null;
-  }
-  for (const key of Object.keys(raw)) {
-    if (key !== "description" && key !== "models") {
-      errors.push(`profile "${name}" has unknown key "${key}".`);
-      return null;
-    }
-  }
-  if (!isNonEmptyString(raw.description)) {
-    errors.push(`profile "${name}" requires a non-empty LLM-facing "description".`);
-    return null;
-  }
-  if (!Array.isArray(raw.models) || raw.models.length === 0) {
-    errors.push(`profile "${name}" requires a non-empty ordered "models" array.`);
-    return null;
-  }
+  const unknownProfileKey = unknownKeys(raw, ["description", "models"])[0];
+  if (unknownProfileKey !== void 0)
+    return reject(`profile "${name}" has unknown key "${unknownProfileKey}".`);
+  if (!isNonEmptyString(raw.description))
+    return reject(`profile "${name}" requires a non-empty LLM-facing "description".`);
+  if (!Array.isArray(raw.models) || raw.models.length === 0)
+    return reject(`profile "${name}" requires a non-empty ordered "models" array.`);
   const targets = [];
   for (let i = 0; i < raw.models.length; i += 1) {
     const target = validateTarget(name, i, raw.models[i], supportedHarnesses, errors);
@@ -3747,22 +3839,21 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
   if (parsed.kind === "invalid") return { kind: "invalid", errors: [parsed.detail] };
   const { document } = parsed;
   if (document === null || document === void 0) return { kind: "disabled" };
-  if (!isPlainObject4(document)) {
+  if (!isObjectRecord(document)) {
     return { kind: "invalid", errors: ["config.yaml must be a YAML mapping."] };
   }
   const section = document[EXECUTION_ROUTING_SECTION];
   if (section === null || section === void 0) return { kind: "disabled" };
   const errors = [];
-  if (!isPlainObject4(section)) {
+  if (!isObjectRecord(section)) {
     return {
       kind: "invalid",
       errors: [`config.yaml "${EXECUTION_ROUTING_SECTION}" must be a YAML mapping.`]
     };
   }
-  for (const key of Object.keys(section)) {
-    if (key !== "enabled" && key !== "allow_external_harness_execution" && key !== "profiles" && key !== "resolver") {
-      errors.push(`${EXECUTION_ROUTING_SECTION} has unknown key "${key}".`);
-    }
+  const sectionKeys = ["enabled", "allow_external_harness_execution", "profiles", "resolver"];
+  for (const key of unknownKeys(section, sectionKeys)) {
+    errors.push(`${EXECUTION_ROUTING_SECTION} has unknown key "${key}".`);
   }
   if ("allow_external_harness_execution" in section && typeof section.allow_external_harness_execution !== "boolean") {
     errors.push(
@@ -3778,7 +3869,7 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
       return errors.length > 0 ? { kind: "invalid", errors } : { kind: "disabled" };
   }
   const rawProfiles = "profiles" in section && section.profiles == null ? {} : section.profiles;
-  if (!("profiles" in section) || !isPlainObject4(rawProfiles)) {
+  if (!("profiles" in section) || !isObjectRecord(rawProfiles)) {
     errors.push(`${EXECUTION_ROUTING_SECTION} requires a "profiles" mapping.`);
     return { kind: "invalid", errors };
   }
@@ -3790,11 +3881,11 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
   let resolverScript;
   if ("resolver" in section) {
     const resolver = section.resolver;
-    if (!isPlainObject4(resolver) || !isNonEmptyString(resolver.script)) {
+    if (!isObjectRecord(resolver) || !isNonEmptyString(resolver.script)) {
       errors.push('resolver must be a mapping with a non-empty "script" path.');
     } else {
-      for (const key of Object.keys(resolver)) {
-        if (key !== "script") errors.push(`resolver has unknown key "${key}".`);
+      for (const key of unknownKeys(resolver, ["script"])) {
+        errors.push(`resolver has unknown key "${key}".`);
       }
       resolverScript = resolver.script;
     }
@@ -3810,12 +3901,6 @@ var loadRoutingConfig = (strikethrooRoot, supportedHarnesses) => {
 };
 
 // src/skill-scripts/dispatch-task-execution.ts
-var emit = (result, exitCode) => {
-  process.stdout.write(`${JSON.stringify(result)}
-`);
-  process.exit(exitCode);
-};
-var errorMessage2 = (error) => error instanceof Error ? error.message : String(error);
 var taskDigest = (markdown) => (0, import_crypto4.createHash)("sha256").update(markdown).digest("hex");
 var encodeHandoff = (request) => Buffer.from(JSON.stringify(request), "utf8").toString("base64url");
 var decodeHandoff = (encoded) => {
@@ -3826,13 +3911,12 @@ var decodeHandoff = (encoded) => {
     throw new Error("Resolved execution request is not valid encoded JSON.");
   }
   const strings = ["harness", "model", "workspace", "planId", "taskId", "taskFile", "taskDigest"];
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((key) => ![...strings, "cliArgs", "reasoningEffort"].includes(key)) || strings.some((key) => {
-    const field = value[key];
-    return typeof field !== "string" || field.trim() === "" || field.includes("\0");
-  }))
+  const allowed = [...strings, "cliArgs", "reasoningEffort"];
+  const isSafeString = (field) => typeof field === "string" && field.trim() !== "" && !field.includes("\0");
+  if (!isObjectRecord(value) || Object.keys(value).some((key) => !allowed.includes(key)) || !strings.every((key) => isSafeString(value[key])))
     throw new Error("Resolved execution request has an invalid shape.");
   const request = value;
-  if (!SUPPORTED_HARNESSES.includes(request.harness) || !path9.isAbsolute(request.workspace) || !path9.isAbsolute(request.taskFile) || !/^[a-f0-9]{64}$/.test(request.taskDigest) || !Array.isArray(request.cliArgs) || request.cliArgs.some((arg) => typeof arg !== "string" || arg === "" || arg.includes("\0")) || "reasoningEffort" in request && (typeof request.reasoningEffort !== "string" || request.reasoningEffort.trim() === "" || request.reasoningEffort.includes("\0")))
+  if (!SUPPORTED_HARNESSES.includes(request.harness) || !path9.isAbsolute(request.workspace) || !path9.isAbsolute(request.taskFile) || !/^[a-f0-9]{64}$/.test(request.taskDigest) || !Array.isArray(request.cliArgs) || request.cliArgs.some((arg) => typeof arg !== "string" || arg === "" || arg.includes("\0")) || "reasoningEffort" in request && !isSafeString(request.reasoningEffort))
     throw new Error("Resolved execution request has an invalid shape.");
   return request;
 };
@@ -3848,6 +3932,13 @@ var readProfile = (taskMarkdown) => {
     return { kind: "rejected", reason: "execution_profile must be a non-empty string." };
   }
   return { kind: "profile", profile };
+};
+var resolveNativeModel = async (harness, modelRequest, workspace) => {
+  if (!hasDirectModelLister(harness)) return modelRequest.model;
+  const executable = resolveExecutablePath(EXTERNAL_HARNESS_ADAPTERS[harness].executable);
+  if (!executable) return modelRequest.model;
+  const listed = await listHarnessModels(harness, executable, { cwd: workspace });
+  return listed ? matchModelFromList(listed, modelRequest) ?? modelRequest.model : modelRequest.model;
 };
 var resolveDispatchRoute = async (request) => {
   const read = readProfile(request.taskMarkdown);
@@ -3877,13 +3968,19 @@ var resolveDispatchRoute = async (request) => {
     if (selection.kind === "native-default") {
       return { kind: "fallback", reason: selection.reason, detail: selection.detail };
     }
-    const harness = selection.target.harness;
+    const { target } = selection;
+    const harness = target.harness;
+    const modelRequest = targetModelRequest(target);
+    const { reasoningEffort } = modelRequest;
+    const effort = reasoningEffort === void 0 ? {} : { reasoningEffort };
+    const requested = (model) => model === target.model ? {} : { requestedModel: target.model };
     if (harness === void 0 || harness === request.currentHarness) {
-      return {
-        kind: "native-override",
-        model: selection.target.model,
-        ...selection.target.reasoning_effort === void 0 ? {} : { reasoningEffort: selection.target.reasoning_effort }
-      };
+      const model = await resolveNativeModel(
+        request.currentHarness,
+        modelRequest,
+        request.workspace
+      );
+      return { kind: "native-override", model, ...requested(model), ...effort };
     }
     harnessConfiguration ??= loadHarnessConfiguration(request.strikethrooRoot);
     if (harnessConfiguration.kind === "invalid") {
@@ -3904,22 +4001,19 @@ var resolveDispatchRoute = async (request) => {
       invocation,
       modelRequests: collectModelRequests(configResult.config, harness)
     });
-    const resolution = availability.available ? resolveModel(harness, availability.models, {
-      model: selection.target.model,
-      ...selection.target.reasoning_effort === void 0 ? {} : { reasoningEffort: selection.target.reasoning_effort }
-    }) : void 0;
+    const resolution = availability.available ? resolveModel(harness, availability.models, modelRequest) : void 0;
     if (resolution?.kind === "unresolved") {
       unavailable.push(`${harness} (${resolution.detail})`);
       avoided.add(selection.id);
       continue;
     }
-    if (availability.available && resolution) {
+    if (resolution) {
       const cliArgs = resolveCliArgs(harness, invocation.cliArgs, availability.models);
       const execution = {
         harness,
         cliArgs: cliArgs.kind === "resolved" ? cliArgs.cliArgs : invocation.cliArgs,
         model: resolution.model,
-        ...selection.target.reasoning_effort === void 0 ? {} : { reasoningEffort: selection.target.reasoning_effort },
+        ...effort,
         workspace: request.workspace,
         planId: request.planId,
         taskId: request.taskId,
@@ -3930,9 +4024,9 @@ var resolveDispatchRoute = async (request) => {
         kind: "external-override",
         harness,
         model: execution.model,
-        ...execution.model === selection.target.model ? {} : { requestedModel: selection.target.model },
+        ...requested(execution.model),
         ...resolution.kind === "resolved" && !resolution.verified ? { modelUnverified: true } : {},
-        ...execution.reasoningEffort === void 0 ? {} : { reasoningEffort: execution.reasoningEffort },
+        ...effort,
         handoff: encodeHandoff(execution)
       };
     }
@@ -3959,13 +4053,13 @@ var main = async () => {
     }
     const { taskDigest: _digest, ...invocation } = request;
     const result = await dispatchExternalTask({ ...invocation, taskMarkdown });
-    emit(
+    emitJsonLine(
       result,
       result.kind === "infrastructure-failure" ? 2 : result.kind === "launched-failure" ? 1 : 0
     );
   }
   if (mode !== "resolve" || args.length !== 5) {
-    emit(
+    emitJsonLine(
       {
         kind: "infrastructure-failure",
         detail: "Usage: dispatch-task-execution.cjs resolve <task-file> <current-harness> <workspace> <plan-id> <task-id> | execute <handoff>"
@@ -3975,7 +4069,7 @@ var main = async () => {
   }
   const [taskFile, currentHarness, workspace, planId, taskId] = args;
   if (!args.every(Boolean) || !planId.trim() || !taskId.trim() || !SUPPORTED_HARNESSES.includes(currentHarness)) {
-    emit({ kind: "infrastructure-failure", detail: "Task dispatch arguments are invalid." }, 2);
+    emitJsonLine({ kind: "infrastructure-failure", detail: "Task dispatch arguments are invalid." }, 2);
   }
   const taskPath = path9.resolve(taskFile);
   const projectRoot = path9.resolve(workspace);
@@ -3988,13 +4082,13 @@ var main = async () => {
     planId,
     taskId
   });
-  emit(route, route.kind === "infrastructure-failure" ? 2 : 0);
+  emitJsonLine(route, route.kind === "infrastructure-failure" ? 2 : 0);
 };
 main().catch((error) => {
-  emit(
+  emitJsonLine(
     {
       kind: "infrastructure-failure",
-      detail: `Task dispatch infrastructure failed: ${errorMessage2(error)}`
+      detail: `Task dispatch infrastructure failed: ${errorMessage(error)}`
     },
     2
   );

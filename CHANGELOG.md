@@ -1,3 +1,9 @@
+## [4.9.3](https://github.com/e0ipso/strikethroo/compare/v4.9.2...v4.9.3) (2026-12-06)
+
+### Bug Fixes
+
+* resolve model family names for Codex and Cursor ([#188](https://github.com/e0ipso/strikethroo/issues/188)) ([66a96ad](https://github.com/e0ipso/strikethroo/commit/66a96ad9ec5b54ab95ea278e3d018f73ac74a483)), closes [#187](https://github.com/e0ipso/strikethroo/issues/187)
+
 ## [4.9.2](https://github.com/e0ipso/strikethroo/compare/v4.9.1...v4.9.2) (2026-11-30)
 
 ### Bug Fixes

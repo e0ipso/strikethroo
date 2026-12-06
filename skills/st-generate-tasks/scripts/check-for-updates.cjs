@@ -12,10 +12,6 @@ var __commonJS = (cb, mod) => function __require() {
     throw mod = 0, e;
   }
 };
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
     for (let key of __getOwnPropNames(from))
@@ -32,7 +28,6 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
-var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // node_modules/semver/internal/debug.js
 var require_debug = __commonJS({
@@ -548,32 +543,23 @@ var require_prerelease = __commonJS({
   }
 });
 
-// src/skill-scripts/check-for-updates.ts
-var check_for_updates_exports = {};
-__export(check_for_updates_exports, {
-  main: () => main
-});
-module.exports = __toCommonJS(check_for_updates_exports);
-
 // src/skill-scripts/shared/root.ts
 var fs = __toESM(require("fs"));
 var path = __toESM(require("path"));
 var EXPECTED_SCHEMA = true ? 4 : 4;
-var isValidStrikethrooRoot = (strikethrooPath) => {
+var isStrikethrooRootDir = (strikethrooPath, requireVersion = true) => {
   try {
-    if (!fs.existsSync(strikethrooPath)) return false;
     if (!fs.lstatSync(strikethrooPath).isDirectory()) return false;
     const metadataPath = path.join(strikethrooPath, ".init-metadata.json");
-    if (!fs.existsSync(metadataPath)) return false;
     const metadata = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
-    return metadata && typeof metadata === "object" && "version" in metadata;
-  } catch (_err) {
+    return typeof metadata === "object" && metadata !== null && (!requireVersion || "version" in metadata);
+  } catch {
     return false;
   }
 };
 var getStrikethrooAt = (directory) => {
   const strikethrooPath = path.join(directory, ".ai", "strikethroo");
-  return isValidStrikethrooRoot(strikethrooPath) ? strikethrooPath : null;
+  return isStrikethrooRootDir(strikethrooPath) ? strikethrooPath : null;
 };
 var checkWorkspaceSchema = (strikethrooRoot) => {
   let metadata;
@@ -616,9 +602,8 @@ var findStrikethrooRoot = (startPath = process.cwd()) => {
 };
 
 // src/skill-scripts/shared/update-check.ts
-var fs3 = __toESM(require("fs"));
+var fs4 = __toESM(require("fs"));
 var path3 = __toESM(require("path"));
-var import_child_process = require("child_process");
 var import_semver = __toESM(require_semver());
 var import_valid = __toESM(require_valid());
 var import_prerelease = __toESM(require_prerelease());
@@ -634,28 +619,53 @@ var SUPPORTED_HARNESSES = [
 ];
 
 // src/resolve-init-harnesses.ts
+var isSupported = (harness) => SUPPORTED_HARNESSES.includes(harness);
 function normalizeSavedHarnesses(saved) {
-  if (!Array.isArray(saved) || saved.length === 0) {
-    return void 0;
-  }
+  if (!Array.isArray(saved) || saved.length === 0) return void 0;
   const harnesses = saved.map((entry) => String(entry).trim().toLowerCase());
-  const invalid = harnesses.filter((h) => !SUPPORTED_HARNESSES.includes(h));
-  if (invalid.length > 0 || harnesses.length === 0) {
-    return void 0;
-  }
-  return Array.from(new Set(harnesses));
+  return harnesses.every(isSupported) ? Array.from(new Set(harnesses)) : void 0;
 }
 
-// src/skill-scripts/shared/safe-fs.ts
+// src/skill-scripts/shared/git-utils.ts
+var import_child_process = require("child_process");
+var GIT_OUTPUT_LIMIT = 64 * 1024 * 1024;
+var run = (args, opts) => (0, import_child_process.execFileSync)("git", [...args], {
+  cwd: opts.cwd,
+  input: opts.input,
+  encoding: "utf8",
+  stdio: ["pipe", "pipe", "pipe"],
+  maxBuffer: GIT_OUTPUT_LIMIT
+});
+var execGit = (args, opts = {}) => {
+  try {
+    const out = run(args, opts);
+    return opts.trim === false ? out : out.trim();
+  } catch {
+    return null;
+  }
+};
+
+// src/skill-scripts/shared/primitives.ts
 var fs2 = __toESM(require("fs"));
+var readTextOrNull = (filePath) => {
+  try {
+    return fs2.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+// src/skill-scripts/shared/safe-fs.ts
+var fs3 = __toESM(require("fs"));
 var path2 = __toESM(require("path"));
 var import_crypto = require("crypto");
 var DEFAULT_MAX_READ_BYTES = 8 * 1024 * 1024;
 var fail = (error, message) => ({ error, message });
+var symlinkRefused = () => fail("symlink", "Symbolic links inside the workspace are not allowed.");
 var errno = (err) => typeof err === "object" && err !== null && "code" in err ? String(err.code) : void 0;
 var canonicalRootOf = (root) => {
   try {
-    return fs2.realpathSync.native(path2.resolve(root));
+    return fs3.realpathSync.native(path2.resolve(root));
   } catch {
     return fail("not-found", "Workspace root does not exist.");
   }
@@ -678,7 +688,7 @@ var resolveContained = (root, input, options = {}) => {
   let current = canonicalRoot;
   let stats;
   try {
-    stats = fs2.lstatSync(canonicalRoot);
+    stats = fs3.lstatSync(canonicalRoot);
   } catch {
     return fail("fs-error", "Could not inspect path.");
   }
@@ -686,7 +696,7 @@ var resolveContained = (root, input, options = {}) => {
     const isLeaf = i === parts.length - 1;
     current = path2.join(current, parts[i]);
     try {
-      stats = fs2.lstatSync(current);
+      stats = fs3.lstatSync(current);
     } catch (err) {
       const code = errno(err);
       if (code === "ENOENT" || code === "ENOTDIR") {
@@ -697,9 +707,7 @@ var resolveContained = (root, input, options = {}) => {
       }
       return fail("fs-error", "Could not inspect path.");
     }
-    if (stats.isSymbolicLink()) {
-      return fail("symlink", "Symbolic links inside the workspace are not allowed.");
-    }
+    if (stats.isSymbolicLink()) return symlinkRefused();
     if (!isLeaf && !stats.isDirectory()) {
       return fail("not-a-directory", "A path component is not a directory.");
     }
@@ -727,10 +735,8 @@ var planAtomicWrite = (root, input, options) => {
 };
 var recheckTarget = (target, mustExist) => {
   try {
-    const again = fs2.lstatSync(target);
-    if (again.isSymbolicLink()) {
-      return fail("symlink", "Symbolic links inside the workspace are not allowed.");
-    }
+    const again = fs3.lstatSync(target);
+    if (again.isSymbolicLink()) return symlinkRefused();
     if (!again.isFile()) return fail("not-a-file", "Path is not a regular file.");
   } catch (err) {
     if (errno(err) !== "ENOENT") return fail("fs-error", "Could not inspect path.");
@@ -745,37 +751,33 @@ var writeFileAtomicSync = (root, input, content, options = {}) => {
   let fd;
   let renamed = false;
   try {
-    fd = fs2.openSync(temp, "wx", 384);
-    fs2.writeFileSync(fd, content);
-    fs2.fsyncSync(fd);
-    if (mode !== 384) fs2.fchmodSync(fd, mode);
-    fs2.closeSync(fd);
+    fd = fs3.openSync(temp, "wx", 384);
+    fs3.writeFileSync(fd, content);
+    fs3.fsyncSync(fd);
+    if (mode !== 384) fs3.fchmodSync(fd, mode);
+    fs3.closeSync(fd);
     fd = void 0;
     const refused = recheckTarget(target, mustExist);
     if (refused) return refused;
-    fs2.renameSync(temp, target);
+    fs3.renameSync(temp, target);
     renamed = true;
     return { path: target };
   } catch {
     return fail("fs-error", "Could not write file.");
   } finally {
-    if (fd !== void 0) {
-      try {
-        fs2.closeSync(fd);
-      } catch {
-      }
+    try {
+      if (fd !== void 0) fs3.closeSync(fd);
+    } catch {
     }
-    if (!renamed) {
-      try {
-        fs2.unlinkSync(temp);
-      } catch {
-      }
+    try {
+      if (!renamed) fs3.unlinkSync(temp);
+    } catch {
     }
   }
 };
 
 // src/skill-scripts/shared/update-check.ts
-var DEFAULT_SKILL_VERSION = true ? "4.9.2" : (() => {
+var DEFAULT_SKILL_VERSION = true ? "4.9.3" : (() => {
   try {
     return null.version;
   } catch {
@@ -830,32 +832,11 @@ var defaultFetchLatestRelease = async () => {
     return null;
   }
 };
-var defaultFindProjectRoot = (strikethrooRoot) => {
-  try {
-    const output = (0, import_child_process.execFileSync)("git", ["-C", strikethrooRoot, "rev-parse", "--show-toplevel"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"]
-    }).trim();
-    return output || null;
-  } catch {
-    return null;
-  }
-};
-var defaultIsStatePathGitignored = (projectRoot, statePath) => {
-  try {
-    (0, import_child_process.execFileSync)("git", ["check-ignore", "-q", "--", statePath], {
-      cwd: projectRoot,
-      stdio: "ignore"
-    });
-    return true;
-  } catch {
-    return false;
-  }
-};
+var defaultFindProjectRoot = (strikethrooRoot) => execGit(["-C", strikethrooRoot, "rev-parse", "--show-toplevel"]) || null;
+var defaultIsStatePathGitignored = (projectRoot, statePath) => execGit(["check-ignore", "-q", "--", statePath], { cwd: projectRoot }) !== null;
 var readJsonFile = (filePath) => {
   try {
-    if (!fs3.existsSync(filePath)) return null;
-    const parsed = JSON.parse(fs3.readFileSync(filePath, "utf8"));
+    const parsed = JSON.parse(readTextOrNull(filePath) ?? "null");
     return parsed && typeof parsed === "object" ? parsed : null;
   } catch {
     return null;
@@ -870,28 +851,23 @@ var parseLock = (raw) => {
     return null;
   }
 };
-var isLockStale = (lock, nowMs) => {
-  const claimedAt = Date.parse(lock.claimedAt);
-  if (Number.isNaN(claimedAt)) return true;
-  return nowMs - claimedAt >= LOCK_STALE_MS;
-};
 var defaultTryAcquireLock = (lockPath, now) => {
   try {
-    fs3.mkdirSync(path3.dirname(lockPath), { recursive: true });
-    const fd = fs3.openSync(lockPath, "wx");
+    fs4.mkdirSync(path3.dirname(lockPath), { recursive: true });
+    const fd = fs4.openSync(lockPath, "wx");
     try {
       const payload = { pid: process.pid, claimedAt: new Date(now()).toISOString() };
-      fs3.writeFileSync(fd, JSON.stringify(payload));
+      fs4.writeFileSync(fd, JSON.stringify(payload));
     } finally {
-      fs3.closeSync(fd);
+      fs4.closeSync(fd);
     }
     return true;
   } catch (err) {
     const code = err.code;
     if (code !== "EEXIST") return false;
     try {
-      const lock = parseLock(fs3.readFileSync(lockPath, "utf8"));
-      const stale = lock ? isLockStale(lock, now()) : now() - fs3.statSync(lockPath).mtimeMs >= LOCK_STALE_MS;
+      const lock = parseLock(fs4.readFileSync(lockPath, "utf8"));
+      const stale = lock ? intervalElapsed(lock.claimedAt, now(), LOCK_STALE_MS) : now() - fs4.statSync(lockPath).mtimeMs >= LOCK_STALE_MS;
       if (!stale) return false;
       if (lock && Number.isInteger(lock.pid) && lock.pid > 0) {
         try {
@@ -901,7 +877,7 @@ var defaultTryAcquireLock = (lockPath, now) => {
           if (error.code !== "ESRCH") return false;
         }
       }
-      fs3.unlinkSync(lockPath);
+      fs4.unlinkSync(lockPath);
     } catch {
       return false;
     }
@@ -910,15 +886,15 @@ var defaultTryAcquireLock = (lockPath, now) => {
 };
 var defaultReleaseLock = (lockPath) => {
   try {
-    const lock = parseLock(fs3.readFileSync(lockPath, "utf8"));
-    if (lock?.pid === process.pid) fs3.unlinkSync(lockPath);
+    const lock = parseLock(fs4.readFileSync(lockPath, "utf8"));
+    if (lock?.pid === process.pid) fs4.unlinkSync(lockPath);
   } catch {
   }
 };
 var defaultWriteTextFile = (filePath, contents) => {
   try {
     const dir = path3.dirname(filePath);
-    fs3.mkdirSync(dir, { recursive: true });
+    fs4.mkdirSync(dir, { recursive: true });
     return !("error" in writeFileAtomicSync(dir, path3.basename(filePath), contents));
   } catch {
     return false;
@@ -941,22 +917,13 @@ var intervalElapsed = (timestamp, nowMs, intervalMs) => {
   const last = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
   return Number.isNaN(last) || nowMs - last >= intervalMs;
 };
-var interpolateNoticeTemplate = (template, result) => template.replace(
-  /\{\{(updateCommand|latestRelease|workspaceVersion|skillVersion)\}\}/g,
-  (_, key) => result[key] ?? "unknown"
-);
-var readNoticeTemplate = (strikethrooRoot, readTextFile) => {
-  const workspaceTemplate = readTextFile(
-    path3.join(strikethrooRoot, UPDATE_NOTICE_TEMPLATE_RELATIVE)
-  );
-  return workspaceTemplate?.trim() || BUNDLED_UPDATE_NOTICE_TEMPLATE;
-};
 var buildNotice = (strikethrooRoot, result, readTextFile) => {
   if (!result.noticeEligible) return void 0;
-  if (result.needsHarnessPrompt) {
-    return interpolateNoticeTemplate(BUNDLED_HARNESS_UPDATE_NOTICE, result);
-  }
-  return interpolateNoticeTemplate(readNoticeTemplate(strikethrooRoot, readTextFile), result);
+  const template = result.needsHarnessPrompt ? BUNDLED_HARNESS_UPDATE_NOTICE : readTextFile(path3.join(strikethrooRoot, UPDATE_NOTICE_TEMPLATE_RELATIVE))?.trim() || BUNDLED_UPDATE_NOTICE_TEMPLATE;
+  return template.replace(
+    /\{\{(updateCommand|latestRelease|workspaceVersion|skillVersion)\}\}/g,
+    (_, key) => result[key] ?? "unknown"
+  );
 };
 var emptyUpdateCheckResult = (skillVersion) => ({
   noticeEligible: false,
@@ -988,14 +955,7 @@ var createDefaultDependencies = () => {
     fetchLatestRelease: defaultFetchLatestRelease,
     isStatePathGitignored: defaultIsStatePathGitignored,
     findProjectRoot: defaultFindProjectRoot,
-    readTextFile: (filePath) => {
-      try {
-        if (!fs3.existsSync(filePath)) return null;
-        return fs3.readFileSync(filePath, "utf8");
-      } catch {
-        return null;
-      }
-    },
+    readTextFile: readTextOrNull,
     writeTextFile: defaultWriteTextFile,
     tryAcquireLock: (lockPath) => defaultTryAcquireLock(lockPath, now),
     releaseLock: defaultReleaseLock
@@ -1021,6 +981,7 @@ var checkForUpdates = async (strikethrooRoot, partialDeps = {}) => {
   if (!deps.tryAcquireLock(lockPath)) return unavailable;
   try {
     let workingState = readJsonFile(statePath) ?? {};
+    const persist = () => deps.writeTextFile(statePath, JSON.stringify(workingState));
     let latestRelease = stableRelease(workingState.lastSuccessfulRelease);
     if (intervalElapsed(workingState.lastAttemptAt, nowMs, ATTEMPT_INTERVAL_MS)) {
       workingState = {
@@ -1028,9 +989,7 @@ var checkForUpdates = async (strikethrooRoot, partialDeps = {}) => {
         lastAttemptAt: new Date(nowMs).toISOString(),
         lastAttemptFailed: true
       };
-      if (!deps.writeTextFile(statePath, JSON.stringify(workingState))) {
-        return unavailable;
-      }
+      if (!persist()) return unavailable;
       let fetched = null;
       try {
         fetched = stableRelease(await deps.fetchLatestRelease());
@@ -1042,9 +1001,7 @@ var checkForUpdates = async (strikethrooRoot, partialDeps = {}) => {
         workingState.lastSuccessfulReleaseAt = new Date(nowMs).toISOString();
         latestRelease = fetched;
       }
-      if (!deps.writeTextFile(statePath, JSON.stringify(workingState))) {
-        return unavailable;
-      }
+      if (!persist()) return unavailable;
     }
     const workspaceDisposition = compareToRelease(workspaceVersion, latestRelease);
     const skillDisposition = compareToRelease(skillVersion, latestRelease);
@@ -1055,7 +1012,7 @@ var checkForUpdates = async (strikethrooRoot, partialDeps = {}) => {
         ...workingState,
         lastNoticeIssuedAt: new Date(nowMs).toISOString()
       };
-      if (!deps.writeTextFile(statePath, JSON.stringify(workingState))) {
+      if (!persist()) {
         return {
           ...unavailable,
           latestRelease,
@@ -1099,7 +1056,3 @@ var main = async () => {
 if (require.main === module) {
   void main();
 }
-// Annotate the CommonJS export names for ESM import in node:
-0 && (module.exports = {
-  main
-});

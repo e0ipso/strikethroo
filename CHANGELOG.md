@@ -1,3 +1,9 @@
+## [4.9.4](https://github.com/e0ipso/strikethroo/compare/v4.9.3...v4.9.4) (2026-12-06)
+
+### Bug Fixes
+
+* **deps:** patch cross-spawn and dompurify, refresh audit allowlist ([f80f0a3](https://github.com/e0ipso/strikethroo/commit/f80f0a3872145e2fd3a747cd36d374a26f6020c6)), closes [#189](https://github.com/e0ipso/strikethroo/issues/189) [#189](https://github.com/e0ipso/strikethroo/issues/189)
+
 ## [4.9.3](https://github.com/e0ipso/strikethroo/compare/v4.9.2...v4.9.3) (2026-12-06)
 
 ### Bug Fixes

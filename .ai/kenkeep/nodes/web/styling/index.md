@@ -56,8 +56,8 @@ _None._
 - Open [**Use build-time composition to eliminate cross-skill prompt duplication**](../../skills/prompts/practice-use-build-time-composition-to-eliminate-cross-skill-prompt-duplication.md) — Shared procedural blocks in SKILL.md files must live as Handlebars partials under src/skill-prompts/_partials/, not copy-pasted per skill.
 - Open [**SPA source changes require npm run build:web before serve reflects them**](../../dev/practice-spa-source-changes-require-npm-run-build-web-before-serve-reflects-them.md) — serve hosts the prebuilt dist-web/ bundle. SPA source changes are not visible until npm run build:web is run; a hard-refresh clears cached content-hashed chunks.
 ### #comments
-- Open [**Avoid */ inside @theme CSS comments to prevent premature comment termination**](practice-avoid-inside-theme-css-comments-to-prevent-premature-comment-termination.md) — A comment containing */ inside a Tailwind @theme block terminates the comment early, producing a cryptic parse error that halts the build.
 - Open [**Keep comment prose terse and single-sourced**](../../conventions/practice-keep-comment-prose-terse-and-single-sourced.md) — Do not write long doc comments or repeat the same rationale across call sites and file copies. State it once where it belongs.
+- Open [**Avoid */ inside @theme CSS comments to prevent premature comment termination**](practice-avoid-inside-theme-css-comments-to-prevent-premature-comment-termination.md) — A comment containing */ inside a Tailwind @theme block terminates the comment early, producing a cryptic parse error that halts the build.
 ### #design-system
 - Open [**Dalia UI design system: vendored into src/web/vendor/, not a package dependency**](map-dalia-ui-design-system-vendored-into-src-web-vendor-not-a-package-dependency.md) — Dalia UI (@dalia/ui 0.1.0) is unpublished. Components and styles are copied into src/web/vendor/styles/ rather than declared as a dependency.
 ### #layout

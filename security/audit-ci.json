@@ -10,141 +10,243 @@
   "report-type": "summary",
   "allowlist": [
     {
-      "GHSA-fc5q-39xc-vjpf|@modyfi/vite-plugin-yaml>@rollup/pluginutils>picomatch": {
+      "GHSA-25mm-r35j-6hgm|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "UnpackSync PEND/UNPEND imbalance in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@npmcli/arborist>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-25mm-r35j-6hgm|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "UnpackSync PEND/UNPEND imbalance in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@npmcli/metavuln-calculator>pacote>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-3wwj-8j6r-q339|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Symlink containment bypass via chained symlinks in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-3wwj-8j6r-q339|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Symlink containment bypass via chained symlinks in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@semantic-release/commit-analyzer>micromatch>picomatch>": {
+      "GHSA-4pf9-5fpx-xmr6|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Symlink target escape via symlink chain in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@semantic-release/git>micromatch>picomatch": {
+      "GHSA-4pf9-5fpx-xmr6|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Symlink target escape via symlink chain in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@semantic-release/npm>npm>libnpmdiff>@npmcli/arborist>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-6wwr-g865-f46r|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Nested symlink target escape in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@typescript-eslint/eslint-plugin>@typescript-eslint/type-utils>@typescript-eslint/typescript-estree>fast-glob>micromatch>picomatch": {
+      "GHSA-6wwr-g865-f46r|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Nested symlink target escape in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@typescript-eslint/parser>@typescript-eslint/typescript-estree>fast-glob>micromatch>picomatch": {
+      "GHSA-72fp-85cc-g945|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Uncaught exception on 4-byte zstd magic header in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@typescript-eslint/utils>@typescript-eslint/typescript-estree>fast-glob>micromatch>picomatch>": {
+      "GHSA-72fp-85cc-g945|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Uncaught exception on 4-byte zstd magic header in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@vitejs/plugin-react>vite>tinyglobby>fdir>picomatch": {
+      "GHSA-7c32-79xj-j3jp|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Path-reservation memory/CPU exhaustion in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|@vitest/coverage-v8>vitest>vite>tinyglobby>fdir>picomatch>": {
+      "GHSA-7c32-79xj-j3jp|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Path-reservation memory/CPU exhaustion in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|libnpmexec>@npmcli/arborist>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-9239-v992-p74f|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Unbounded memory allocation bypassing maxDecompressionRatio in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|libnpmfund>@npmcli/arborist>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-9239-v992-p74f|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Unbounded memory allocation bypassing maxDecompressionRatio in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|libnpmpack>@npmcli/arborist>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-98v3-7xjr-fg83|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Async extraction deadlock on relative linkpath in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|libnpmversion>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-98v3-7xjr-fg83|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Async extraction deadlock on relative linkpath in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|lint-staged>picomatch": {
+      "GHSA-9hmx-4f52-v64x|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Decompression buffering without backpressure in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|micromatch>picomatch>": {
+      "GHSA-9hmx-4f52-v64x|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Decompression buffering without backpressure in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-ffhw-4r4q-5cwv|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Global PAX header linkpath injection in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|pacote>@npmcli/run-script>node-gyp>tinyglobby>fdir>picomatch>": {
+      "GHSA-ffhw-4r4q-5cwv|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Global PAX header linkpath injection in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|picomatch>": {
+      "GHSA-gvrf-jx37-rjv5|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Lexical linkpath escape check in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|semantic-release>@semantic-release/github>tinyglobby>fdir>picomatch": {
+      "GHSA-gvrf-jx37-rjv5|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Lexical linkpath escape check in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {
-      "GHSA-fc5q-39xc-vjpf|tinyglobby>fdir>picomatch>": {
+      "GHSA-hqgx-p3r3-2cfg|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
-        "notes": "ReDoS through single-branch repeated extglobs in picomatch <=4.0.7 (GHSA-fc5q-39xc-vjpf). The advisory names no patched version and 4.0.7 is the latest published release, so no upgrade exists. Every path is development, build, or release tooling (vite, vitest, typescript-eslint, lint-staged, semantic-release, npm and node-gyp); `npm ls picomatch --omit=dev` is empty, so the published CLI does not ship it. These tools match globs from our own config and repository paths, never user input. Recheck when picomatch publishes above 4.0.7."
+        "notes": "Backslash separator symlink escape in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-hqgx-p3r3-2cfg|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "Backslash separator symlink escape in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-jmj2-9c5q-vw73|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "Symlink containment bypass via trailing /. in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-jmj2-9c5q-vw73|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "Symlink containment bypass via trailing /. in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-mhqm-9wj8-w7r4|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "Nested symlink + .. containment bypass in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-mhqm-9wj8-w7r4|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "Nested symlink + .. containment bypass in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-mpg7-vg3p-wc3m|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "PAX extended-header newline injection in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-mpg7-vg3p-wc3m|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "PAX extended-header newline injection in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-ph3c-p786-j4rp|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "Non-finite PAX size validation bypass in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-ph3c-p786-j4rp|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "Non-finite PAX size validation bypass in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-qv2w-fc3h-pm27|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "PAX size archive framing differential in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-qv2w-fc3h-pm27|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "PAX size archive framing differential in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-rgjp-p5j7-w36x|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "PAX extended-header newline splitting in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-rgjp-p5j7-w36x|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "PAX extended-header newline splitting in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-wpwg-r92p-fjjh|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "Incomplete NUL-byte truncation in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-wpwg-r92p-fjjh|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "Incomplete NUL-byte truncation in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-xm6h-2993-3ch9|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "PathReservations.getDirs() quadratic memory amplification in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-xm6h-2993-3ch9|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "PathReservations.getDirs() quadratic memory amplification in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     }
   ]

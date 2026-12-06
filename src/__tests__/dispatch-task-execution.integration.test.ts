@@ -329,6 +329,193 @@ process.stdin.on('end', () => {
         fs.rmSync(directory, { recursive: true, force: true });
       }
     });
+
+    it('resolves gpt-sol, gpt-terra, and unbound targets for native codex execution', () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'st-dispatch-native-codex-'));
+      try {
+        const bundle = makeBundle(directory);
+        fs.mkdirSync(path.join(directory, '.ai/strikethroo/config'), { recursive: true });
+        fs.writeFileSync(
+          path.join(directory, '.ai/strikethroo/config/config.yaml'),
+          'execution_routing:\n  allow_external_harness_execution: false\n  profiles:\n' +
+            '    docs:\n      description: Docs.\n      models:\n' +
+            '        - model: sonnet\n          harness: claude\n          reasoning_effort: medium\n' +
+            '        - model: gpt-terra\n          harness: codex\n          reasoning_effort: low\n' +
+            '    impl:\n      description: Impl.\n      models:\n' +
+            '        - model: gpt-sol\n          harness: codex\n          reasoning_effort: high\n' +
+            '    unbound:\n      description: Unbound.\n      models:\n' +
+            '        - model: GPT-SOL\n          reasoning_effort: xhigh\n'
+        );
+        fs.writeFileSync(
+          path.join(directory, 'codex'),
+          `#!${process.execPath}
+if (process.argv[2] === 'debug' && process.argv[3] === 'models') {
+  process.stdout.write(JSON.stringify({
+    models: [
+      { slug: 'gpt-6.2-sol', visibility: 'list', priority: 1 },
+      { slug: 'gpt-6.1-terra', visibility: 'list', priority: 3 },
+      { slug: 'gpt-6.1-sol', visibility: 'list', priority: 5 },
+      { slug: 'gpt-5.6-terra', visibility: 'hide', priority: 10 },
+    ],
+  }));
+  process.exit(0);
+}
+process.exit(1);
+`,
+          { mode: 0o700 }
+        );
+        const env = { ...process.env, PATH: directory };
+        const resolveProfile = (profile: string) => {
+          const taskFile = path.join(directory, `task-${profile}.md`);
+          fs.writeFileSync(
+            taskFile,
+            `---\nid: 3\nstatus: pending\nexecution_profile: ${profile}\n---\n# Task\n`
+          );
+          const result = run(bundle, ['resolve', taskFile, 'codex', directory, '12', '3'], env);
+          expect(result.status).toBe(0);
+          return JSON.parse(result.stdout);
+        };
+
+        expect(resolveProfile('docs')).toEqual({
+          kind: 'native-override',
+          model: 'gpt-6.1-terra',
+          requestedModel: 'gpt-terra',
+          reasoningEffort: 'low',
+        });
+        expect(resolveProfile('impl')).toEqual({
+          kind: 'native-override',
+          model: 'gpt-6.2-sol',
+          requestedModel: 'gpt-sol',
+          reasoningEffort: 'high',
+        });
+        expect(resolveProfile('unbound')).toEqual({
+          kind: 'native-override',
+          model: 'gpt-6.2-sol',
+          requestedModel: 'GPT-SOL',
+          reasoningEffort: 'xhigh',
+        });
+        expect(fs.existsSync(path.join(directory, '.ai/strikethroo/runtime'))).toBe(false);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    it('resolves family aliases for native cursor execution via --list-models', () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'st-dispatch-native-cursor-'));
+      try {
+        const bundle = makeBundle(directory);
+        fs.mkdirSync(path.join(directory, '.ai/strikethroo/config'), { recursive: true });
+        fs.writeFileSync(
+          path.join(directory, '.ai/strikethroo/config/config.yaml'),
+          'execution_routing:\n  allow_external_harness_execution: false\n  profiles:\n' +
+            '    arch:\n      description: Arch.\n      models:\n' +
+            '        - model: grok\n          harness: cursor\n          reasoning_effort: xhigh\n'
+        );
+        fs.writeFileSync(
+          path.join(directory, 'cursor-agent'),
+          `#!${process.execPath}
+if (process.argv[2] === '--list-models') {
+  process.stdout.write('Available models\\ngrok-4.6-xhigh - Grok 4.6\\ngrok-4.7-xhigh - Grok 4.7 (xhigh)\\n');
+  process.exit(0);
+}
+process.exit(1);
+`,
+          { mode: 0o700 }
+        );
+        const taskFile = path.join(directory, 'task.md');
+        fs.writeFileSync(
+          taskFile,
+          '---\nid: 3\nstatus: pending\nexecution_profile: arch\n---\n# Task\n'
+        );
+        const result = run(bundle, ['resolve', taskFile, 'cursor', directory, '12', '3'], {
+          ...process.env,
+          PATH: directory,
+        });
+        expect(result.status).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({
+          kind: 'native-override',
+          model: 'grok-4.7-xhigh',
+          requestedModel: 'grok',
+          reasoningEffort: 'xhigh',
+        });
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    it('resolves external codex aliases directly from debug models before probing', () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'st-dispatch-ext-codex-'));
+      try {
+        const bundle = makeBundle(directory);
+        fs.mkdirSync(path.join(directory, '.ai/strikethroo/config'), { recursive: true });
+        fs.writeFileSync(
+          path.join(directory, '.ai/strikethroo/config/config.yaml'),
+          'harnesses:\n  codex:\n    cli_args:\n      - --config\n      - model="gpt-sol"\n' +
+            'execution_routing:\n  allow_external_harness_execution: true\n  profiles:\n' +
+            '    docs:\n      description: Docs.\n      models:\n' +
+            '        - model: gpt-terra\n          harness: codex\n          reasoning_effort: low\n'
+        );
+        const execLog = path.join(directory, 'exec-calls.jsonl');
+        fs.writeFileSync(
+          path.join(directory, 'codex'),
+          `#!${process.execPath}
+const fs = require('fs');
+const path = require('path');
+if (process.argv[2] === 'debug' && process.argv[3] === 'models') {
+  process.stdout.write(JSON.stringify({
+    models: [
+      { slug: 'gpt-6.2-sol', visibility: 'list', priority: 1 },
+      { slug: 'gpt-6.1-terra', visibility: 'list', priority: 3 },
+    ],
+  }));
+  process.exit(0);
+}
+fs.appendFileSync(${JSON.stringify(execLog)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+if (process.argv.includes('model="gpt-sol"')) process.exit(1);
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => { input += chunk; });
+process.stdin.on('end', () => {
+  const proof = /STRIKETHROO_READINESS=(\\{[^\\n]+\\})/.exec(input);
+  if (proof) {
+    const evidence = JSON.parse(proof[1]);
+    fs.writeFileSync(path.join(process.cwd(), evidence.file), evidence.content);
+  }
+});
+`,
+          { mode: 0o700 }
+        );
+        const taskFile = path.join(directory, 'task.md');
+        fs.writeFileSync(
+          taskFile,
+          '---\nid: 3\nstatus: pending\nexecution_profile: docs\n---\n# Task\n'
+        );
+        const env = {
+          ...process.env,
+          PATH: `${directory}${path.delimiter}${process.env.PATH ?? ''}`,
+        };
+        const result = run(bundle, ['resolve', taskFile, 'claude', directory, '12', '3'], env);
+        expect(result.status).toBe(0);
+        const route = JSON.parse(result.stdout) as { handoff: string };
+        expect(route).toMatchObject({
+          kind: 'external-override',
+          harness: 'codex',
+          model: 'gpt-6.1-terra',
+          requestedModel: 'gpt-terra',
+          reasoningEffort: 'low',
+        });
+        expect(route).not.toHaveProperty('modelUnverified');
+        const handoff = JSON.parse(Buffer.from(route.handoff, 'base64url').toString('utf8'));
+        expect(handoff.model).toBe('gpt-6.1-terra');
+        expect(handoff.cliArgs).toEqual(['--config', 'model="gpt-6.2-sol"']);
+        // Probe ran once with the resolved model rather than failing first on gpt-sol.
+        const execCalls = fs.readFileSync(execLog, 'utf8').trim().split('\n');
+        expect(execCalls).toHaveLength(1);
+        expect(JSON.parse(execCalls[0]!)).toContain('model="gpt-6.2-sol"');
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
   });
 
   it('retries an unavailable external target and selects the current harness', () => {

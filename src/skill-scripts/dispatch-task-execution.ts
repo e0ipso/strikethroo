@@ -4,12 +4,28 @@ import { createHash } from 'crypto';
 import * as path from 'path';
 import { SUPPORTED_HARNESSES, type Harness } from '../types';
 import { selectDispatchTarget } from './shared/dispatch-target-selector';
-import { dispatchExternalTask, type RoutedDispatchRequest } from './shared/external-dispatch';
+import { resolveExecutablePath } from './shared/executable-resolution';
+import {
+  dispatchExternalTask,
+  EXTERNAL_HARNESS_ADAPTERS,
+  type RoutedDispatchRequest,
+} from './shared/external-dispatch';
 import { checkHarnessAvailability } from './shared/harness-availability';
 import { loadHarnessConfiguration } from './shared/harness-configuration';
-import { isExecutionProfileName, loadRoutingConfig } from './shared/execution-routing';
+import {
+  isExecutionProfileName,
+  loadRoutingConfig,
+  type RoutingTarget,
+} from './shared/execution-routing';
 import { readYamlFrontmatter } from './shared/task-frontmatter';
-import { collectModelRequests, resolveModel } from './shared/model-aliases';
+import {
+  collectModelRequests,
+  hasDirectModelLister,
+  listHarnessModels,
+  matchModelFromList,
+  resolveModel,
+  type ModelRequest,
+} from './shared/model-aliases';
 import { resolveCliArgs } from './shared/cli-args-models';
 
 /** A resolved invocation plus the exact task revision it may execute. Content stays on stdin. */
@@ -20,7 +36,13 @@ type ExecutionRequest = Omit<RoutedDispatchRequest, 'taskMarkdown' | 'cliArgs'> 
 
 type ResolvedRoute =
   | { kind: 'native-default' }
-  | { kind: 'native-override'; model: string; reasoningEffort?: string }
+  | {
+      kind: 'native-override';
+      model: string;
+      /** The configured name, present only when alias resolution changed it. */
+      requestedModel?: string;
+      reasoningEffort?: string;
+    }
   | { kind: 'fallback'; reason: string; detail: string }
   | { kind: 'infrastructure-failure'; detail: string }
   | ({
@@ -119,6 +141,25 @@ export interface ResolveDispatchRequest {
   taskFile: string;
 }
 
+const targetModelRequest = (target: RoutingTarget): ModelRequest =>
+  target.reasoning_effort === undefined
+    ? { model: target.model }
+    : { model: target.model, reasoningEffort: target.reasoning_effort };
+
+const resolveNativeModel = async (
+  harness: Harness,
+  modelRequest: ModelRequest,
+  workspace: string
+): Promise<string> => {
+  if (!hasDirectModelLister(harness)) return modelRequest.model;
+  const executable = resolveExecutablePath(EXTERNAL_HARNESS_ADAPTERS[harness].executable);
+  if (!executable) return modelRequest.model;
+  const listed = await listHarnessModels(harness, executable, { cwd: workspace });
+  return listed
+    ? (matchModelFromList(listed, modelRequest) ?? modelRequest.model)
+    : modelRequest.model;
+};
+
 /** Resolve only: selection and probes happen here, but task execution never does. */
 export const resolveDispatchRoute = async (
   request: ResolveDispatchRequest
@@ -157,10 +198,19 @@ export const resolveDispatchRoute = async (
       return { kind: 'fallback', reason: selection.reason, detail: selection.detail };
     }
     const harness = selection.target.harness as Harness | undefined;
+    const modelRequest = targetModelRequest(selection.target);
     if (harness === undefined || harness === request.currentHarness) {
+      const resolvedModel = await resolveNativeModel(
+        request.currentHarness,
+        modelRequest,
+        request.workspace
+      );
       return {
         kind: 'native-override',
-        model: selection.target.model,
+        model: resolvedModel,
+        ...(resolvedModel === selection.target.model
+          ? {}
+          : { requestedModel: selection.target.model }),
         ...(selection.target.reasoning_effort === undefined
           ? {}
           : { reasoningEffort: selection.target.reasoning_effort }),
@@ -186,12 +236,7 @@ export const resolveDispatchRoute = async (
       modelRequests: collectModelRequests(configResult.config, harness),
     });
     const resolution = availability.available
-      ? resolveModel(harness, availability.models, {
-          model: selection.target.model,
-          ...(selection.target.reasoning_effort === undefined
-            ? {}
-            : { reasoningEffort: selection.target.reasoning_effort }),
-        })
+      ? resolveModel(harness, availability.models, modelRequest)
       : undefined;
     if (resolution?.kind === 'unresolved') {
       unavailable.push(`${harness} (${resolution.detail})`);

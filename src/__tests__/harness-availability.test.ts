@@ -202,6 +202,110 @@ describe('harness availability', () => {
       expect(result.models).toBeUndefined();
       expect(calls[0]!.stdin).not.toContain(MODEL_MAP_FILE);
     });
+
+    it('resolves aliases directly from listModels before probing, avoiding LLM mapping and retries', async () => {
+      fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'config', 'config.yaml'),
+        'harnesses:\n  codex:\n    cli_args:\n      - --config\n      - model="gpt-sol"\n'
+      );
+      const loaded = loadHarnessConfiguration(root);
+      if (loaded.kind !== 'config') throw new Error(loaded.errors.join(' '));
+
+      const base = successfulProbe();
+      const observed: { argv: string[]; stdin: string; timeout: number }[] = [];
+      const terraRequest: ModelRequest = { model: 'gpt-terra', reasoningEffort: 'low' };
+      const result = await checkHarnessAvailability(
+        {
+          ...request(),
+          harness: 'codex',
+          currentHarness: 'claude',
+          invocation: loaded.config.codex,
+          modelRequests: [solRequest, terraRequest],
+        },
+        {
+          ...base,
+          listModels: async () => [
+            { id: 'gpt-6.2-sol', visible: true, priority: 1 },
+            { id: 'gpt-6.1-terra', visible: true, priority: 3 },
+            { id: 'gpt-5.6-sol', visible: false, priority: 9 },
+          ],
+          runProbe: async (command, timeout) => {
+            observed.push({ argv: command.argv, stdin: command.stdin, timeout });
+            return base.runProbe(command, timeout);
+          },
+        }
+      );
+      expect(observed).toHaveLength(1);
+      expect(observed[0]!.argv).toContain('model="gpt-6.2-sol"');
+      expect(observed[0]!.stdin).not.toContain(MODEL_MAP_FILE);
+      expect(observed[0]!.timeout).toBe(PROBE_TIMEOUT_MS);
+      expect(result).toMatchObject({
+        available: true,
+        models: {
+          source: 'list',
+          resolved: {
+            [modelRequestKey({ model: 'gpt-sol' })]: 'gpt-6.2-sol',
+            [modelRequestKey(solRequest)]: 'gpt-6.2-sol',
+            [modelRequestKey(terraRequest)]: 'gpt-6.1-terra',
+          },
+        },
+      });
+    });
+
+    it('falls back to probe-based mapping when listModels returns an empty list', async () => {
+      writeConfig([]);
+      const { calls, dependencies } = mappingProbe(answer);
+      const result = await checkHarnessAvailability(
+        {
+          ...request(),
+          harness: 'codex',
+          currentHarness: 'claude',
+          modelRequests: [solRequest],
+        },
+        { ...dependencies, listModels: async () => [] }
+      );
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.stdin).toContain(MODEL_MAP_FILE);
+      expect(calls[0]!.timeout).toBe(MODEL_MAPPING_PROBE_TIMEOUT_MS);
+      expect(result).toMatchObject({
+        available: true,
+        models: { source: 'list', resolved: { [modelRequestKey(solRequest)]: 'gpt-6.1-sol' } },
+      });
+    });
+
+    it('does not mask a failing resolved model on a review probe by stripping cli_args', async () => {
+      fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+      fs.writeFileSync(
+        path.join(root, 'config', 'config.yaml'),
+        'harnesses:\n  cursor:\n    cli_args:\n      - --model\n      - grok-xhigh\n'
+      );
+      const loaded = loadHarnessConfiguration(root);
+      if (loaded.kind !== 'config') throw new Error(loaded.errors.join(' '));
+
+      const argvs: string[][] = [];
+      const result = await checkHarnessAvailability(
+        {
+          ...request(),
+          harness: 'cursor',
+          currentHarness: 'claude',
+          invocation: loaded.config.cursor,
+          purpose: 'review',
+        },
+        {
+          resolveExecutable: () => '/opt/bin/cursor-agent',
+          listModels: async () => [{ id: 'grok-4.7-xhigh', visible: true }],
+          runProbe: async command => {
+            argvs.push(command.argv);
+            return { exitCode: 1, stderr: 'Model unavailable on Free' };
+          },
+        }
+      );
+      expect(argvs).toHaveLength(1);
+      expect(argvs[0]).toContain('grok-4.7-xhigh');
+      expect(result.available).toBe(false);
+      expect(result.reason).toContain('Model unavailable on Free');
+    });
   });
 
   it('derives one configured command from each shared adapter', () => {

@@ -19,17 +19,20 @@ import {
 import { REVIEW_SESSION_POLICY_VERSION, validateReviewCliArgs } from './review-session-policy';
 import {
   isModelMap,
+  listHarnessModels,
   mergeModelRequests,
   MODEL_MAP_FILE,
   modelMappingPrompt,
   modelRequestsHash,
   readModelMapping,
+  resolveModelsFromList,
+  type ListedModel,
   type ModelMap,
   type ModelRequest,
 } from './model-aliases';
-import { cliArgsModelRequests, withoutModelOptions } from './cli-args-models';
+import { cliArgsModelRequests, resolveCliArgs, withoutModelOptions } from './cli-args-models';
 
-export const AVAILABILITY_REGISTRY_VERSION = 7;
+export const AVAILABILITY_REGISTRY_VERSION = 8;
 export const AVAILABLE_TTL_MS = 30 * 60 * 1000;
 export const UNAVAILABLE_TTL_MS = 5 * 60 * 1000;
 export const PROBE_TIMEOUT_MS = 20_000;
@@ -91,6 +94,7 @@ export interface HarnessAvailabilityDependencies {
   now: () => number;
   resolveExecutable: (executable: string) => string | null;
   runProbe: (command: StructuredCommand, timeoutMs: number) => Promise<ProbeResult>;
+  listModels: (harness: Harness, executable: string, cwd: string) => Promise<ListedModel[] | null>;
 }
 
 const runProbe = (command: StructuredCommand, timeoutMs: number): Promise<ProbeResult> =>
@@ -156,6 +160,7 @@ const defaultDependencies: HarnessAvailabilityDependencies = {
   now: Date.now,
   resolveExecutable: resolveExecutablePath,
   runProbe,
+  listModels: (harness, executable, cwd) => listHarnessModels(harness, executable, { cwd }),
 };
 
 const isHarness = (value: unknown): value is Harness =>
@@ -406,11 +411,26 @@ export const checkHarnessAvailability = async (
   }
 
   try {
+    const listedModels =
+      modelRequests.length > 0
+        ? await active.listModels(harness, executableIdentity, request.workspace)
+        : null;
+    const directMap =
+      listedModels && listedModels.length > 0
+        ? resolveModelsFromList(listedModels, modelRequests)
+        : undefined;
+    const resolvedArgs = directMap
+      ? resolveCliArgs(harness, invocation.cliArgs, directMap)
+      : undefined;
+    const probeCliArgs =
+      resolvedArgs?.kind === 'resolved' ? resolvedArgs.cliArgs : invocation.cliArgs;
+    const needsProbeMapping = modelRequests.length > 0 && directMap === undefined;
+
     const evidence = readinessEvidence();
     const prompt =
       readinessPrompt(evidence) +
-      (modelRequests.length > 0 ? modelMappingPrompt(harness, modelRequests) : '');
-    const timeoutMs = modelRequests.length > 0 ? MODEL_MAPPING_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
+      (needsProbeMapping ? modelMappingPrompt(harness, modelRequests) : '');
+    const timeoutMs = needsProbeMapping ? MODEL_MAPPING_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
     const runWith = (cliArgs: readonly string[]): Promise<ProbeResult> => {
       const command =
         purpose === 'review'
@@ -418,15 +438,18 @@ export const checkHarnessAvailability = async (
           : definition.buildCommand(probeWorkspace, cliArgs, prompt);
       return active.runProbe({ ...command, executable: executableIdentity }, timeoutMs);
     };
-    let probe = await runWith(invocation.cliArgs);
-    // A CLI that rejects a family name in cli_args exits at once. Retry with
-    // the CLI's default model, so the probe can still map the name.
-    const withoutModels = withoutModelOptions(harness, invocation.cliArgs);
+    let probe = await runWith(probeCliArgs);
+    // A CLI that rejects an unresolved family name in cli_args exits at once.
+    // Retry with the CLI's default model so the probe can still map it — unless
+    // a review probe already ran with verified resolved ids.
+    const withoutModels = withoutModelOptions(harness, probeCliArgs);
+    const reviewArgsVerified = purpose === 'review' && resolvedArgs?.kind === 'resolved';
     if (
       probe.exitCode !== 0 &&
       !probe.timedOut &&
       !probe.error &&
-      withoutModels.length !== invocation.cliArgs.length
+      !reviewArgsVerified &&
+      withoutModels.length !== probeCliArgs.length
     ) {
       fs.rmSync(path.join(probeWorkspace, MODEL_MAP_FILE), { force: true });
       probe = await runWith(withoutModels);
@@ -440,7 +463,7 @@ export const checkHarnessAvailability = async (
       available ? 'Harness readiness verified.' : probeFailureReason(probe, timeoutMs)
     );
     if (!available || modelRequests.length === 0) return complete(result);
-    const models = readModelMapping(probeWorkspace, modelRequests);
+    const models = directMap ?? readModelMapping(probeWorkspace, modelRequests);
     // A ready harness whose model list could not be read is retried sooner:
     // until then its names use unverified mappings or pass through.
     return complete({

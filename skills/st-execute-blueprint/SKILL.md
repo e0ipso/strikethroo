@@ -173,7 +173,7 @@ Move the completed plan directory from `<root>/plans/<plan-folder>` to `<root>/a
 
 ## Failure Modes
 
-- **Execution errors.** If a task fails, read `<root>/config/hooks/POST_ERROR_DETECTION.md`, document the error in Noteworthy Events, halt the phase, and request user direction before continuing.
+- **Execution errors.** If a task fails, read `<root>/config/hooks/POST_ERROR_DETECTION.md`, document the error in Noteworthy Events, ensure the task status is set to `failed`, halt the phase, and request user direction before continuing.
 
 ## Execution Summary
 

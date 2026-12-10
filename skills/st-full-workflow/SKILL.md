@@ -447,7 +447,7 @@ Move the completed plan directory from `<root>/plans/<plan-folder>` to `<root>/a
 ## Failure Modes
 
 - **Plan directory already exists for the allocated ID in Step 1.** Determine the next available plan ID by re-running `scripts/get-next-plan-id.cjs`, then update the frontmatter and paths to match.
-- **Execution errors.** If a task fails, read `<root>/config/hooks/POST_ERROR_DETECTION.md`, document the error in Noteworthy Events, halt the phase, and request user direction before continuing.
+- **Execution errors.** If a task fails, read `<root>/config/hooks/POST_ERROR_DETECTION.md`, document the error in Noteworthy Events, ensure the task status is set to `failed`, halt the phase, and request user direction before continuing.
 
 ## Execution Summary
 

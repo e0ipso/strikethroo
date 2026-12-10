@@ -1,3 +1,10 @@
+## [4.9.6](https://github.com/e0ipso/strikethroo/compare/v4.9.5...v4.9.6) (2026-12-10)
+
+### Bug Fixes
+
+* **config:** correct plan lookup example ID ([#199](https://github.com/e0ipso/strikethroo/issues/199)) ([6c033af](https://github.com/e0ipso/strikethroo/commit/6c033aff83dd90953a54108fd2675ca86842832c)), closes [#197](https://github.com/e0ipso/strikethroo/issues/197)
+* **config:** stop failure hook writing task status ([#198](https://github.com/e0ipso/strikethroo/issues/198)) ([cddb1f6](https://github.com/e0ipso/strikethroo/commit/cddb1f6f7a2e8af78c2afbff55893f9a6bb3b4b4)), closes [#196](https://github.com/e0ipso/strikethroo/issues/196)
+
 ## [4.9.5](https://github.com/e0ipso/strikethroo/compare/v4.9.4...v4.9.5) (2026-12-10)
 
 ### Bug Fixes

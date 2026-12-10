@@ -1,3 +1,9 @@
+## [4.9.5](https://github.com/e0ipso/strikethroo/compare/v4.9.4...v4.9.5) (2026-12-10)
+
+### Bug Fixes
+
+* **deps:** allowlist two release-only tar getDirs advisories ([#200](https://github.com/e0ipso/strikethroo/issues/200)) ([c122ba2](https://github.com/e0ipso/strikethroo/commit/c122ba25ada39c3aa545f377c7e7698a8fd38865)), closes [#198](https://github.com/e0ipso/strikethroo/issues/198) [#199](https://github.com/e0ipso/strikethroo/issues/199)
+
 ## [4.9.4](https://github.com/e0ipso/strikethroo/compare/v4.9.3...v4.9.4) (2026-12-06)
 
 ### Bug Fixes

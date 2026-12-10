@@ -87,7 +87,7 @@ The LLM reads the task's `skills` frontmatter, analyzes available sub-agents, an
 
 **When:** When a task execution fails.
 
-The LLM diagnoses the failure, updates task status, documents what went wrong, and proposes remediation steps before re-executing. Add project-specific error categorization or custom retry strategies.
+The LLM reports which task failed and why, and works through a remediation plan when validation gates fail. The executing skill sets the task's status to `failed` itself, so the hook does not change task status. Add project-specific error categorization or custom retry strategies.
 
 #### POST_EXECUTION
 

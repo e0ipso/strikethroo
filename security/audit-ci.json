@@ -22,6 +22,18 @@
       }
     },
     {
+      "GHSA-343g-5v7x-x325|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "Uncapped linkpath drives quadratic getDirs in async path reservation (OOM DoS) in tar@7.5.22 (<8.0.0), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-343g-5v7x-x325|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "Uncapped linkpath drives quadratic getDirs in async path reservation (OOM DoS) in tar@7.5.22 (<8.0.0), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
       "GHSA-3wwj-8j6r-q339|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
         "active": true,
         "notes": "Symlink containment bypass via chained symlinks in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
@@ -43,6 +55,18 @@
       "GHSA-4pf9-5fpx-xmr6|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
         "active": true,
         "notes": "Symlink target escape via symlink chain in tar@7.5.22 (<=8.0.1), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-5qxq-cgm8-6j7r|@semantic-release/exec>semantic-release>@semantic-release/npm>npm>tar": {
+        "active": true,
+        "notes": "Deep symlink linkpath reaches quadratic getDirs in async extract (heap-exhaustion DoS) in tar@7.5.22 (<8.0.0), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
+      }
+    },
+    {
+      "GHSA-5qxq-cgm8-6j7r|@semantic-release/github>semantic-release>@semantic-release/npm>npm>tar>": {
+        "active": true,
+        "notes": "Deep symlink linkpath reaches quadratic getDirs in async extract (heap-exhaustion DoS) in tar@7.5.22 (<8.0.0), bundled inside npm@11.21.3 under @semantic-release/npm@13.2.0. Even npm@12.2.3 still bundles tar@^7.5.22 and overrides cannot replace npm's bundled copy. Release tooling only (`npm ls tar --omit=dev` is empty); semantic-release packs and publishes our own package and never extracts untrusted archives. Recheck when npm ships tar >=8.0.2."
       }
     },
     {

@@ -21,9 +21,11 @@ task cannot be worked on (or completed) before some other task(s) are completed.
 
 ## Directory Structure
 
-To find a plan document from its ID use the following command (replace {planId} with the ID, like 06):
+To find a plan document from its ID use the following command. Replace {planId}
+with the ID as the plan's frontmatter stores it, unpadded, like 6. Folder and
+file names pad the ID (`06--`); the frontmatter does not.
 ```shell
-find .ai/strikethroo/{plans,archive} -name "plan-[0-9][0-9]*--*.md" -type f -exec grep -l "^id: \?{planId}$" {} \;
+find .ai/strikethroo/plans .ai/strikethroo/archive -name "plan-[0-9][0-9]*--*.md" -type f -exec grep -l "^id: *{planId}$" {} \;
 ```
 
 Plans, and tasks are stored as MarkDown files with a YAML front-matter. They are

@@ -1,3 +1,9 @@
+## [4.9.7](https://github.com/e0ipso/strikethroo/compare/v4.9.6...v4.9.7) (2026-12-22)
+
+### Bug Fixes
+
+* **deps:** batch Dependabot updates and patch vite RCE advisory ([#202](https://github.com/e0ipso/strikethroo/issues/202)) ([7ffa082](https://github.com/e0ipso/strikethroo/commit/7ffa0821f5bea3c1fda51975af57cfa3d0ed8f5a)), closes [#156](https://github.com/e0ipso/strikethroo/issues/156) [#158](https://github.com/e0ipso/strikethroo/issues/158) [#161](https://github.com/e0ipso/strikethroo/issues/161) [#162](https://github.com/e0ipso/strikethroo/issues/162) [#164](https://github.com/e0ipso/strikethroo/issues/164) [#165](https://github.com/e0ipso/strikethroo/issues/165) [#180](https://github.com/e0ipso/strikethroo/issues/180) [#181](https://github.com/e0ipso/strikethroo/issues/181) [#182](https://github.com/e0ipso/strikethroo/issues/182) [#183](https://github.com/e0ipso/strikethroo/issues/183) [#195](https://github.com/e0ipso/strikethroo/issues/195) [#201](https://github.com/e0ipso/strikethroo/issues/201)
+
 ## [4.9.6](https://github.com/e0ipso/strikethroo/compare/v4.9.5...v4.9.6) (2026-12-10)
 
 ### Bug Fixes
